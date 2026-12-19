@@ -67,13 +67,14 @@ interface TerminalInputAttachment {
 
 /** A view survives DOM unmount; its process only ends on explicit close. */
 export class TerminalView {
-  /** Observable controls, process metadata and the next screen update awaiting acknowledgement. */
+  /** Observable controls, process metadata and, without a render listener, the next screen update awaiting acknowledgement. */
   readonly state: SnapshotStore<TerminalViewState> = createSnapshotStore<TerminalViewState>({ phase: 'idle', writable: false })
   private readonly lifetime = new AbortController()
   private stream: RemoteStream<TerminalFrame> | undefined
   private mounted = false
   private attachment: TerminalInputAttachment | undefined
-  private pendingRender: { revision: number; resolve: () => void } | undefined
+  private pendingRender: { revision: number; render: TerminalRenderFrame; resolve: () => void } | undefined
+  private renderListener: ((render: TerminalRenderFrame) => void) | undefined
   private revision = 0
   private creation: Promise<void> | undefined
   private loading: Promise<void> | undefined
@@ -212,7 +213,21 @@ export class TerminalView {
   }
 
   /**
-   * Release the next stream item after xterm has parsed this frame.
+   * Route screen frames to a mounted emulator instead of publishing them as observable state.
+   * Installing a listener also delivers the frame that is currently awaiting acknowledgement.
+   * @param listener - receives each frame in order and calls {@link acknowledge}; `undefined` restores state publication.
+   * @returns a disposer that removes this listener only while it is still installed.
+   */
+  setRenderListener(listener: ((render: TerminalRenderFrame) => void) | undefined): () => void {
+    this.renderListener = listener
+    if (listener !== undefined && this.pendingRender !== undefined) listener(this.pendingRender.render)
+    return () => {
+      if (this.renderListener === listener) this.renderListener = undefined
+    }
+  }
+
+  /**
+   * Release the next stream item after the emulator has accepted this frame.
    * @param revision - locally delivered render revision.
    */
   acknowledge(revision: number): void {
@@ -390,12 +405,17 @@ export class TerminalView {
         }
         if (frame.type !== 'state') {
           const revision = ++this.revision
+          const render: TerminalRenderFrame = { revision, frame }
           await new Promise<void>((resolve) => {
-            this.pendingRender = { revision, resolve }
             const aborted = (): void => { this.acknowledge(revision) }
             item.signal.addEventListener('abort', aborted, { once: true })
-            this.pendingRender.resolve = () => { item.signal.removeEventListener('abort', aborted); resolve() }
-            this.patch({ render: { revision, frame } })
+            this.pendingRender = {
+              revision,
+              render,
+              resolve: () => { item.signal.removeEventListener('abort', aborted); resolve() },
+            }
+            if (this.renderListener === undefined) this.patch({ render })
+            else this.renderListener(render)
             if (item.signal.aborted) aborted()
           })
         }

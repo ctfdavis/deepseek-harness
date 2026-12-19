@@ -6,7 +6,7 @@ import { RemoteError, type RemoteResult, type RemoteUplinkWindow } from '@deepse
 import { RemoteMock, streamMethod, type StreamHandle } from '@deepseek-ai/dsh-remote-mock'
 import type {} from '@deepseek-ai/dsh-api-terminal-controller/remote'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { TerminalView, type TerminalRemote } from '../src/client/model.ts'
+import { TerminalView, type TerminalRemote, type TerminalRenderFrame } from '../src/client/model.ts'
 import { TerminalInventory } from '../src/client/inventory.ts'
 import type { TerminalInput, TerminalEnvironment, TerminalFrame, WebTerminalId, WebTerminalInfo } from '../src/types.ts'
 
@@ -117,6 +117,47 @@ it('waits for render acknowledgement before publishing subsequent output', async
   await expect.poll(() => model.state.getSnapshot().render?.frame).toMatchObject({ type: 'output', sequence: 1 })
   acknowledge(model)
   await expect.poll(() => model.state.getSnapshot().render?.frame).toMatchObject({ type: 'output', sequence: 2 })
+})
+
+it('delivers screen frames to a mounted render listener without publishing render state', async () => {
+  const { model, remote } = fixture()
+  vi.mocked(remote.attach).mockImplementation(streamMethod<TerminalRemote['attach']>(async function* (_sessionId, id, signal) {
+    const frames: TerminalFrame[] = [
+      { type: 'snapshot', writable: true, sequence: 0, screen: 'ready', info: { ...info, id } },
+      { type: 'output', sequence: 1, data: 'first' },
+      { type: 'output', sequence: 2, data: 'second' },
+    ]
+    for (const frame of frames) yield frame
+    await untilAborted(signal)
+  }))
+  const renders: TerminalRenderFrame[] = []
+  const stop = model.setRenderListener((render) => { renders.push(render) })
+  cleanups.push(stop)
+  await mount(model)
+  await expect.poll(() => renders.length).toBe(1)
+  expect(renders[0]).toMatchObject({ revision: 1, frame: { type: 'snapshot', screen: 'ready' } })
+  expect(model.state.getSnapshot().render).toBeUndefined()
+  model.acknowledge(renders[0]!.revision)
+  await expect.poll(() => renders.length).toBe(2)
+  expect(renders[1]).toMatchObject({ revision: 2, frame: { type: 'output', sequence: 1, data: 'first' } })
+  expect(model.state.getSnapshot().render).toBeUndefined()
+  model.acknowledge(renders[1]!.revision)
+  await expect.poll(() => renders.length).toBe(3)
+  expect(renders[2]).toMatchObject({ revision: 3, frame: { type: 'output', sequence: 2, data: 'second' } })
+})
+
+it('delivers the pending frame to a render listener installed while it awaits acknowledgement', async () => {
+  const { model } = fixture()
+  await mount(model)
+  await expect.poll(() => model.state.getSnapshot().render).toBeDefined()
+  const pending = model.state.getSnapshot().render!
+  const renders: TerminalRenderFrame[] = []
+  const stop = model.setRenderListener((render) => { renders.push(render) })
+  cleanups.push(stop)
+  expect(renders).toEqual([pending])
+  expect(model.state.getSnapshot().render).toBe(pending)
+  model.acknowledge(pending.revision)
+  expect(model.state.getSnapshot().render).toBe(pending)
 })
 
 it('treats carrier loss as disconnected only for the active attachment', async () => {
