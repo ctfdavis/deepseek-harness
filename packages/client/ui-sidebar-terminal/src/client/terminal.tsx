@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from 
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { Button, IconPlusOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { TerminalViewState, TerminalView } from '@deepseek-ai/dsh-api-terminal-controller/client'
+import type { TerminalRenderFrame, TerminalViewState, TerminalView } from '@deepseek-ai/dsh-api-terminal-controller/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ThemeSnapshot } from '@deepseek-ai/dsh-client-ui-theme/client'
 import type { TerminalInjected } from './face.ts'
@@ -92,6 +92,90 @@ const INPUT_GESTURES = ['keydown', 'beforeinput', 'paste', 'compositionend', 'dr
 /** Focus-in and focus-out reports (DECSET 1004) that xterm.js sends when a click focuses the screen. */
 const FOCUS_REPORTS = new Set(['\x1b[I', '\x1b[O'])
 
+/**
+ * Most decoded output characters handed to the emulator ahead of its parser. Output frames arriving while a write
+ * is in flight are combined into the next write; once this backlog fills, the newest frame withholds its
+ * acknowledgement so the model stops publishing more frames.
+ */
+const MAX_PENDING_RENDER_CHARS = 256 * 1024
+
+/**
+ * Write screen frames to one mounted emulator without React state. An idle emulator receives each frame at once;
+ * output arriving during a write is coalesced into the next write with a bounded backlog.
+ */
+class TerminalRenderWriter {
+  private readonly buffered: TerminalRenderFrame[] = []
+  private bufferedChars = 0
+  private held: TerminalRenderFrame | undefined
+  private snapshot: TerminalRenderFrame | undefined
+  private writing = false
+  private disposed = false
+
+  constructor(
+    private readonly xterm: Terminal,
+    private readonly acknowledge: (revision: number) => void,
+  ) {}
+
+  push(render: TerminalRenderFrame): void {
+    if (this.disposed) return
+    if (render.frame.type === 'snapshot') {
+      this.buffered.length = 0
+      this.bufferedChars = 0
+      this.held = undefined
+      this.snapshot = render
+      this.flush()
+      return
+    }
+    this.buffered.push(render)
+    this.bufferedChars += render.frame.data.length
+    if (this.bufferedChars <= MAX_PENDING_RENDER_CHARS) this.acknowledge(render.revision)
+    else this.held = render
+    this.flush()
+  }
+
+  dispose(): void {
+    this.disposed = true
+    this.buffered.length = 0
+    this.bufferedChars = 0
+    this.held = undefined
+    this.snapshot = undefined
+  }
+
+  private flush(): void {
+    if (this.writing || this.disposed) return
+    if (this.buffered.length > 0) {
+      const batch = this.buffered.splice(0)
+      this.bufferedChars = 0
+      const data = batch.map(render => render.frame.type === 'output' ? render.frame.data : '').join('')
+      this.writing = true
+      this.xterm.write(data, () => {
+        this.writing = false
+        this.flush()
+      })
+      this.releaseHeld()
+      return
+    }
+    const snapshot = this.snapshot
+    if (snapshot === undefined || snapshot.frame.type !== 'snapshot') return
+    this.snapshot = undefined
+    this.writing = true
+    this.xterm.reset()
+    this.xterm.resize(snapshot.frame.info.cols, snapshot.frame.info.rows)
+    this.xterm.write(snapshot.frame.screen, () => {
+      this.writing = false
+      if (!this.disposed) this.acknowledge(snapshot.revision)
+      this.flush()
+    })
+  }
+
+  private releaseHeld(): void {
+    const held = this.held
+    if (held === undefined) return
+    this.held = undefined
+    this.acknowledge(held.revision)
+  }
+}
+
 /* oxlint-disable typescript/no-non-null-assertion -- React sets the DOM ref, then these effects initialize and use the emulator. */
 function TerminalScreen({ state, model, visible, label, theme }: {
   state: TerminalViewState
@@ -130,6 +214,12 @@ function TerminalScreen({ state, model, visible, label, theme }: {
     terminal.current = xterm
     fit.current = addon
     lastRevision.current = 0
+    const writer = new TerminalRenderWriter(xterm, (revision) => { model.acknowledge(revision) })
+    const stopRender = model.setRenderListener((render) => {
+      if (render.revision <= lastRevision.current) return
+      lastRevision.current = render.revision
+      writer.push(render)
+    })
     let gestureAt = Number.NEGATIVE_INFINITY
     const gesture = (): void => { gestureAt = performance.now() }
     for (const type of INPUT_GESTURES) node.addEventListener(type, gesture, { capture: true, passive: true })
@@ -144,6 +234,8 @@ function TerminalScreen({ state, model, visible, label, theme }: {
     const observer = new ResizeObserver(measure)
     observer.observe(node)
     return () => {
+      stopRender()
+      writer.dispose()
       inputElement?.removeEventListener('dsh-terminal-select-all', selectAll)
       ime.dispose()
       observer.disconnect()
@@ -173,18 +265,6 @@ function TerminalScreen({ state, model, visible, label, theme }: {
       fitScreen(xterm, fit.current!, live, model)
     }
   }, [fontFamily, fontSize, model])
-
-  useLayoutEffect(() => {
-    const xterm = terminal.current!
-    const render = state.render
-    if (render === undefined || render.revision <= lastRevision.current) return
-    lastRevision.current = render.revision
-    if (render.frame.type === 'snapshot') {
-      xterm.reset()
-      xterm.resize(render.frame.info.cols, render.frame.info.rows)
-    }
-    xterm.write(render.frame.type === 'snapshot' ? render.frame.screen : render.frame.data, () => { model.acknowledge(render.revision) })
-  }, [state.render, model])
 
   useLayoutEffect(() => {
     const xterm = terminal.current!

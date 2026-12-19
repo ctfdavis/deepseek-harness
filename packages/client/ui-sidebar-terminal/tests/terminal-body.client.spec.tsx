@@ -6,7 +6,7 @@ import type { ReactNode } from 'react'
 import type { ITheme } from '@xterm/xterm'
 import type { ThemeSnapshot } from '@deepseek-ai/dsh-client-ui-theme/client'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
-import type { TerminalViewState } from '@deepseek-ai/dsh-api-terminal-controller/client'
+import type { TerminalRenderFrame, TerminalViewState } from '@deepseek-ai/dsh-api-terminal-controller/client'
 import type { TerminalHandBackOutcome, WebTerminalId } from '@deepseek-ai/dsh-api-terminal-controller/types'
 import { TerminalBody, type TerminalBodyProps } from '../src/client/terminal.tsx'
 import { TerminalTitle } from '../src/client/TerminalTitle.tsx'
@@ -92,6 +92,7 @@ const titleSurfaces = [
 function mount(initial: TerminalViewState | undefined = idle, dictionary = en) {
   let state: TerminalViewState | undefined = initial
   let visible = true
+  let renderListener: ((render: TerminalRenderFrame) => void) | undefined
   let theme: ThemeSnapshot = {
     preference: 'light', fontSizes: { text: 14, code: 11, terminal: 13 }, fontFamilies: { text: '', code: '', terminal: '' },
     active: { id: 'light', colorScheme: 'light', tokens: {} }, themes: [], revision: 0,
@@ -101,6 +102,11 @@ function mount(initial: TerminalViewState | undefined = idle, dictionary = en) {
     mount: vi.fn(() => detach), refresh: vi.fn(async () => {}),
     rename: vi.fn(async () => {}), connect: vi.fn(), write: vi.fn(), resize: vi.fn(), acknowledge: vi.fn(),
     handBack: vi.fn(async (_confirmed: boolean): Promise<TerminalHandBackOutcome> => 'returned'),
+    setRenderListener: vi.fn((listener: ((render: TerminalRenderFrame) => void) | undefined) => {
+      renderListener = listener
+      if (listener !== undefined && state?.render !== undefined) listener(state.render)
+      return () => { if (renderListener === listener) renderListener = undefined }
+    }),
   }
   const openTab = vi.fn()
   const tab = () => ({ tab: { id: 'tab', title: 'Terminal', visible, actions: { openTab } } })
@@ -114,12 +120,15 @@ function mount(initial: TerminalViewState | undefined = idle, dictionary = en) {
   const view = render(<TerminalBody {...props} />)
   return {
     view, props, model, detach, openTab,
+    emitRender(render: TerminalRenderFrame) { renderListener?.(render) },
     changeTheme(next: Partial<ThemeSnapshot> = {}) {
       theme = { ...theme, ...next, revision: theme.revision + 1 }
       view.rerender(<TerminalBody {...props} />)
     },
     update(next: TerminalViewState | undefined, shown = visible) {
+      const previousRender = state?.render
       state = next; visible = shown; view.rerender(<TerminalBody {...props} />)
+      if (next?.render !== undefined && next.render.revision !== previousRender?.revision) renderListener?.(next.render)
     },
   }
 }
@@ -186,6 +195,43 @@ it('keeps one emulator across rename and locale updates, applies snapshots and o
   expect(terminal.dispose).toHaveBeenCalledOnce()
   expect(terminal.disposeInput).toHaveBeenCalledTimes(2)
   expect(disconnect).toHaveBeenCalledOnce()
+})
+
+it('writes frames directly and coalesces queued output within a bounded backlog', () => {
+  const h = mount({ ...idle, info, phase: 'connected', writable: true })
+  const terminal = fake.terminals[0]!
+  let finishFirst: (() => void) | undefined
+  terminal.write.mockImplementationOnce((_data: string, callback: () => void) => { finishFirst = callback })
+  h.emitRender({ revision: 1, frame: { type: 'output', sequence: 1, data: 'first' } })
+  expect(terminal.write).toHaveBeenCalledExactlyOnceWith('first', expect.any(Function))
+  h.emitRender({ revision: 2, frame: { type: 'output', sequence: 2, data: 'second' } })
+  h.emitRender({ revision: 3, frame: { type: 'output', sequence: 3, data: 'third' } })
+  const oversized = 'x'.repeat(300_000)
+  h.emitRender({ revision: 4, frame: { type: 'output', sequence: 4, data: oversized } })
+  expect(terminal.write).toHaveBeenCalledTimes(1)
+  expect(h.model.acknowledge).toHaveBeenCalledTimes(3)
+  expect(h.model.acknowledge).toHaveBeenNthCalledWith(1, 1)
+  expect(h.model.acknowledge).toHaveBeenNthCalledWith(2, 2)
+  expect(h.model.acknowledge).toHaveBeenNthCalledWith(3, 3)
+  finishFirst?.()
+  expect(terminal.write).toHaveBeenLastCalledWith(`secondthird${oversized}`, expect.any(Function))
+  expect(h.model.acknowledge).toHaveBeenCalledTimes(4)
+  expect(h.model.acknowledge).toHaveBeenLastCalledWith(4)
+})
+
+it('applies a recovery snapshot after an in-flight write and drops output the snapshot replaces', () => {
+  const h = mount({ ...idle, info, phase: 'connected', writable: true })
+  const terminal = fake.terminals[0]!
+  let finishFirst: (() => void) | undefined
+  terminal.write.mockImplementationOnce((_data: string, callback: () => void) => { finishFirst = callback })
+  h.emitRender({ revision: 1, frame: { type: 'output', sequence: 1, data: 'old' } })
+  h.emitRender({ revision: 2, frame: { type: 'output', sequence: 2, data: 'queued' } })
+  h.emitRender({ revision: 3, frame: { type: 'snapshot', writable: true, sequence: 0, info, screen: 'restored' } })
+  expect(terminal.reset).not.toHaveBeenCalled()
+  finishFirst?.()
+  expect(terminal.reset).toHaveBeenCalledOnce()
+  expect(terminal.write).toHaveBeenLastCalledWith('restored', expect.any(Function))
+  expect(h.model.acknowledge).toHaveBeenLastCalledWith(3)
 })
 
 it('marks emulator input as typed only shortly after a person gesture, never for focus reports or scrolling', () => {
