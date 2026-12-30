@@ -49,6 +49,7 @@ it('reports credential presence without contacting the provider', async () => {
   })
 
   await expect(present.checkCredentialPresence('fixture-route')).resolves.toBe(true)
+  await expect(present.checkCredentialPresence('fixture-route', new AbortController().signal)).resolves.toBe(true)
   await expect(adapterWithout().checkCredentialPresence('fixture-route')).resolves.toBe(false)
   expect(fetchMock).not.toHaveBeenCalled()
 })

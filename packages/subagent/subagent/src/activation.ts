@@ -224,8 +224,12 @@ export function captureLocalResult(activation: LocalActivation): SubagentResult 
   if (activation.failureAt === undefined && activation.workFailure !== undefined) throw activation.workFailure.error
   const output = activation.output.collect() ?? []
   const stopReason = activation.failureAt === undefined ? epochStopReason(activation.work ?? { droppedUnrun: false }) : 'error'
+  // Prefer the route the turn recorded for its last request: a later selection can differ from the failed request.
+  const route = activation.failureAt === undefined
+    ? activation.handle.agent.session.requestHeader()?.config ?? activation.handle.agent.model.current()
+    : undefined
   const diagnostic = activation.failureAt === undefined
-    ? endingDiagnostic(activation.work?.end?.data.reason, activation.handle.agent.model.current())
+    ? endingDiagnostic(activation.work?.end?.data.reason, route)
     : undefined
   const result: SubagentResult = diagnostic === undefined ? { output, stopReason } : { output, stopReason, diagnostic }
   const structured = activation.structured

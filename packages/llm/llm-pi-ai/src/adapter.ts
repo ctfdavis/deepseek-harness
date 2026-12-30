@@ -420,13 +420,11 @@ export class PiAiAdapter extends LlmAdapter {
     const snapshot = this.current()
     const profile = snapshot.profiles.get(provider)
     if (profile === undefined) return undefined
-    if (profile.apiKeyEnv !== undefined) {
-      try {
-        if (await this.config.resolveApiKey(provider, profile) !== undefined) return true
-      } catch (error) {
-        if (error instanceof LlmError && error.code === 'MISSING_CREDENTIAL') return false
-        throw error
-      }
+    try {
+      if (await this.config.resolveApiKey(provider, profile) !== undefined) return true
+    } catch (error) {
+      if (error instanceof LlmError && error.code === 'MISSING_CREDENTIAL') return false
+      throw error
     }
     if (profile.piProvider === undefined) return undefined
     signal?.throwIfAborted()

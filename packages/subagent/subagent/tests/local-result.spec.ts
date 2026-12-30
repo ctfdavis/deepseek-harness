@@ -9,11 +9,17 @@ import { AssistantOutputFold, finalAssistantOutput } from '../src/assistant-outp
 function activation(
   failureAt?: SessionLogOffset,
   route: { provider: string; model: string } | null = { provider: 'mock', model: 'mock' },
+  headerRoute: { provider: string; model: string } | null = null,
 ): LocalActivation {
   return {
     kind: 'local', output: new AssistantOutputFold(), work: undefined,
     outputFailure: undefined, workFailure: undefined, structured: undefined, failureAt,
-    handle: { agent: { model: { current: () => route ?? undefined } } },
+    handle: {
+      agent: {
+        model: { current: () => route ?? undefined },
+        session: { requestHeader: () => headerRoute === null ? undefined : { config: headerRoute } },
+      },
+    },
   } as LocalActivation
 }
 
@@ -63,9 +69,10 @@ describe('local result failure diagnostic', () => {
   })
 
   it('names a Cloudflare 403 as an edge block and includes the parsed Ray ID without the raw body', () => {
-    const body = '<html><title>Attention Required! | Cloudflare</title>'
+    const body = '<!DOCTYPE html><html><head><title>Attention Required! | Cloudflare</title></head>'
+      + '<body><p>Sorry, you have been blocked</p>'
       + '<p>secret prompt text inside the response</p>'
-      + '<span>Cloudflare Ray ID: <strong class="font-semibold">a7220355ca204a43</strong></span></html>'
+      + '<span>Cloudflare Ray ID: <strong class="font-semibold">a7220355ca204a43</strong></span></body></html>'
     const subject = activation(undefined, { provider: 'opendesign', model: 'kimi-k3.2-flash-eco' })
     for (const event of turn({ kind: 'error', error: { message: body, code: 'AUTH', status: 403 } })) {
       foldLocalResult(subject, event)
@@ -90,6 +97,23 @@ describe('local result failure diagnostic', () => {
 
     expect(captureLocalResult(subject).diagnostic).toBe(
       'Subagent failure (provider: mock; model: mock; code: AUTH; HTTP status: 403; '
+      + 'cause: access was refused; check the provider credential and any route or edge policy)',
+    )
+  })
+
+  it('uses the recorded request route rather than a later pending selection', () => {
+    const subject = activation(
+      undefined,
+      { provider: 'pending-provider', model: 'pending-model' },
+      { provider: 'opendesign', model: 'kimi-k3.2-flash-eco' },
+    )
+    for (const event of turn({
+      kind: 'error',
+      error: { message: '{"error":{"message":"permission denied"}}', code: 'AUTH', status: 403 },
+    })) foldLocalResult(subject, event)
+
+    expect(captureLocalResult(subject).diagnostic).toBe(
+      'Subagent failure (provider: opendesign; model: kimi-k3.2-flash-eco; code: AUTH; HTTP status: 403; '
       + 'cause: access was refused; check the provider credential and any route or edge policy)',
     )
   })

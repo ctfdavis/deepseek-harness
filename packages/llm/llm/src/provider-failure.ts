@@ -3,7 +3,9 @@
  *
  * Callers pass the raw failure only to this module. Its summaries never retain
  * the failure message, so a provider response body or prompt cannot reach a
- * log line or a model-visible diagnostic through these helpers.
+ * log line or a model-visible diagnostic through these helpers. Cloudflare
+ * facts come only from a complete block-page signature, so an echoed prompt or
+ * other message text that merely contains a marker is not treated as a block.
  *
  * @module @deepseek-ai/dsh-llm/provider-failure
  */
@@ -34,15 +36,10 @@ interface ProviderFailureSummary {
   readonly rayId?: string
 }
 
-const CLOUDFLARE_MARKERS = [
-  /Cloudflare\s+Ray\s+ID/i,
-  /Attention Required!\s*\|\s*Cloudflare/i,
-  /Sorry,\s+you have been blocked/i,
-  /cf-error-(?:details|footer)/i,
-  /cf-wrapper/i,
-  /cf-ray\s*[:=]/i,
-] as const
-const CLOUDFLARE_RAY_ID = /\b(?:Cloudflare\s+Ray\s+ID|cf-ray)\s*[:=]?\s*(?:<[^>]{0,120}>\s*)*([0-9a-f]{8,32})\b/i
+const CLOUDFLARE_BLOCK_HTML = /<(?:!DOCTYPE\s+html|html)\b/i
+const CLOUDFLARE_BLOCK_TITLE = /<title[^>]*>\s*Attention Required!\s*\|\s*Cloudflare\s*<\/title>/i
+const CLOUDFLARE_BLOCK_BODY = /(?:Sorry,\s+you have been blocked|cf-error-details)/i
+const CLOUDFLARE_RAY_ID = /\bCloudflare\s+Ray\s+ID\s*[:=]?\s*(?:<[^>]{0,120}>\s*)*([0-9a-f]{8,32})\b/i
 
 /** Keep a provider- or config-owned label on one bounded printable line. */
 function safeLabel(value: string | undefined): string | undefined {
@@ -55,20 +52,27 @@ function safeLabel(value: string | undefined): string | undefined {
   return cleaned.length === 0 ? undefined : cleaned
 }
 
-/** Read a Cloudflare Ray ID from a block page or header line without retaining the message. */
+/** Read a Cloudflare Ray ID from a block page without retaining the message. */
 function parseRayId(message: string): string | undefined {
   const match = CLOUDFLARE_RAY_ID.exec(message)
   return match?.[1]?.toLowerCase()
 }
 
-/** Recognize a Cloudflare block-page or header marker without retaining the message. */
-function hasCloudflareMarker(message: string): boolean {
-  return CLOUDFLARE_MARKERS.some(pattern => pattern.test(message))
+/**
+ * Recognize the complete Cloudflare block-page signature without retaining the
+ * message. A title or Ray ID mentioned in echoed prompt or body text alone is
+ * not a block page.
+ */
+function isCloudflareBlockPage(message: string): boolean {
+  return CLOUDFLARE_BLOCK_HTML.test(message)
+    && CLOUDFLARE_BLOCK_TITLE.test(message)
+    && CLOUDFLARE_BLOCK_BODY.test(message)
 }
 
 /**
  * Detach the safe diagnostic and logging facts from one failed provider request.
- * @param failure - recorded provider failure whose message may contain a raw body or prompt.
+ * @param failure - recorded provider failure whose message may contain a raw body or prompt;
+ *   Cloudflare facts require the block-page signature, not echoed markers.
  * @param route - provider/model route attributed to the failure.
  * @returns the sanitized facts; the message is never copied.
  */
@@ -76,7 +80,7 @@ export function summarizeProviderFailure(
   failure: LlmFailure,
   route: ProviderFailureRoute = {},
 ): ProviderFailureSummary {
-  const message = typeof failure.message === 'string' ? failure.message : ''
+  const message = failure.message
   const provider = safeLabel(route.provider)
   const model = safeLabel(route.model)
   const code = safeLabel(failure.code) ?? 'UNKNOWN'
@@ -86,13 +90,14 @@ export function summarizeProviderFailure(
     && failure.status <= 599
     ? failure.status
     : undefined
-  const rayId = parseRayId(message)
+  const cloudflare = isCloudflareBlockPage(message)
+  const rayId = cloudflare ? parseRayId(message) : undefined
   return {
     ...provider === undefined ? {} : { provider },
     ...model === undefined ? {} : { model },
     ...status === undefined ? {} : { status },
     code,
-    cloudflare: hasCloudflareMarker(message),
+    cloudflare,
     ...rayId === undefined ? {} : { rayId },
   }
 }
