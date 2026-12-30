@@ -105,11 +105,6 @@ describe('Tool preparation and durable replay', () => {
   it('keeps Assistant state unchanged for parameter-only deltas while the Tool reader advances', () => {
     const update = vi.fn<typeof assistantDefinition.update>((...values) => assistantDefinition.update(...values))
     const h = harness(opening, false, toolDefinition, { ...assistantDefinition, update })
-    h.assembler.append(delta(2.01, first, '', null))
-    const unnamed: unknown = update.mock.results.at(-1)!.value
-    h.assembler.append(delta(2.02, first, ' ', null))
-    expect(update.mock.results.at(-1)!.value).toBe(unnamed)
-    expect(h.phases()).toEqual([])
     h.assembler.append(delta(2.1, first, '{"file_path":"hello.txt","content":"he'))
     const before: unknown = update.mock.results.at(-1)!.value
     const view = h.tools()[0]!.data.root.args
@@ -117,9 +112,9 @@ describe('Tool preparation and durable replay', () => {
     h.assembler.append(delta(2.2, first, 'llo"}', null))
     expect(update.mock.results.at(-1)!.value).toBe(before)
     expect(view.text('content')).toBe('hello')
-    expect(before).toMatchObject({ blocks: [{ kind: 'tool-call', name: 'write', argsRaw: '' }] })
+    expect(before).toMatchObject({ blocks: [{ kind: 'tool-call', name: 'write', argsRaw: '' }], firstTokenTime: 2.1 })
     h.assembler.append(blockEnd(2.3, args))
-    expect(update.mock.results.at(-1)!.value).toMatchObject({ blocks: [{ argsRaw: args }] })
+    expect(update.mock.results.at(-1)!.value).toMatchObject({ blocks: [{ argsRaw: args }], firstTokenTime: 2.1 })
   })
 
   it('accepts a complete tool block before tool/call when no deltas were observed', () => {

@@ -18,7 +18,7 @@
       "path": "../../../vendor/schemastery"
     },
     {
-      "path": "../modules/tsconfig.host.json"
+      "path": "../modules"
     },
     {
       "path": "../../typert/protocol"

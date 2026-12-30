@@ -18,7 +18,7 @@
       "path": "../../boot/app-boot"
     },
     {
-      "path": "../../client/modules/tsconfig.host.json"
+      "path": "../../client/modules"
     },
     {
       "path": "../../util/official-bundles"

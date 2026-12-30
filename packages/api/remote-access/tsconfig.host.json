@@ -12,7 +12,7 @@
   ],
   "references": [
     { "path": "../../../vendor/cordis" },
-    { "path": "../../host/webserver/tsconfig.host.json" },
+    { "path": "../../host/webserver" },
     { "path": "../../typert/protocol" }
   ]
 }

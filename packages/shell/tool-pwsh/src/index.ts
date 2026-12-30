@@ -1,8 +1,22 @@
 /**
- * Runs PowerShell through ctx.shell with the calling Session's sandbox policy and working directory. When
- * a job registry is present, even foreground calls register at launch so callers can resume waiting after
- * a timeout.
- * @see [Running a command](../README.md#running-a-command)
+ * Model-facing PowerShell Consumer of the `ctx.shell` capability seam. Intended for
+ * Windows compositions where a PowerShell executor (e.g.
+ * `@deepseek-ai/dsh-pwsh-local`) backs `ctx.shell`; the tool contract is
+ * PowerShell-dialect: native `C:\...` paths and `$env:NAME` variables.
+ *
+ * Behavior mirrors `dsh-tool-bash` call-for-call: foreground and
+ * `run_in_background` execution (with a job registry composed, every call
+ * registers its process with `ctx.jobs` as it starts, and a foreground call
+ * waits on its job until the timeout passes), the managed `DSH_*` environment through the
+ * shared `shell-env` registry, the per-call sandbox policy resolution (the
+ * calling session's mode and cwd travel to the confining executor), the
+ * sandbox-denial rendering with the same-turn escalation surface
+ * (`sandbox_permissions` + `justification` resolved through
+ * `ctx.approval`), and the bash marker/truncation rendering story. UI
+ * presentation mirrors the bash tool's too: a completed foreground call is
+ * a terminal card with the parsed exit-status pill, using the shared
+ * exit-status parse from `@deepseek-ai/dsh-shell`.
+ *
  * @module @deepseek-ai/dsh-tool-pwsh
  */
 
@@ -67,7 +81,8 @@ export const Config: z<Config> = z.object({
 /** Parsed tool args; execute validates value constraints absent from ParameterSchemaSpec. */
 interface PwshToolArgs {
   command: string
-  description: string
+  /** The model schema requires this label, but execution accepts its omission. */
+  description?: string
   timeoutMs?: number
   workdir?: string
   run_in_background?: boolean
@@ -124,7 +139,7 @@ function validatePwshArgs(args: PwshToolArgs, advertised: AdvertisedArgs): void 
   if (args.command.trim().length === 0) {
     throw new ToolArgsError(['invalid command: expected a non-empty string'])
   }
-  if (args.description.trim().length === 0) {
+  if (args.description?.trim().length === 0) {
     throw new ToolArgsError(['invalid description: expected a non-empty string'])
   }
   if (args.timeoutMs !== undefined && (!Number.isFinite(args.timeoutMs) || args.timeoutMs <= 0)) {
@@ -412,14 +427,13 @@ export function apply(ctx: Context, config: Config = {}): void {
       return { ...canonicalPwshResult(result, spec.workdir), ...stopped !== undefined ? { stopped } : {} }
     }
     /* jscpd:ignore-end */
-    return defineTool({
+    const tool = defineTool({
       name: 'pwsh',
       description: pwshDescription(escalationModes.length > 0),
       /* jscpd:ignore-start -- deliberate mirror of dsh-tool-bash's parameter surface (pwsh-tool-and-executor Agent Note). */
       parameters: {
         description: {
           type: 'string',
-          required: true,
           description: 'Clear, concise description of what this command does in active voice, '
             + '5-10 words (shown in the UI). Examples: "ls" → "List files in current directory"; '
             + '"git status" → "Show working tree status"; "Get-Process" → "List running processes".',
@@ -594,13 +608,13 @@ export function apply(ctx: Context, config: Config = {}): void {
             title: args.command,
             kind: 'execute',
             rawInput: args.command,
-            content: [{ type: 'text', text: args.description }],
+            ...args.description !== undefined ? { content: [{ type: 'text' as const, text: args.description }] } : {},
           }
         }
         return {
           card: 'terminal',
           title: args.command,
-          description: args.description,
+          ...args.description !== undefined ? { description: args.description } : {},
           ...args.workdir !== undefined ? { cwd: args.workdir } : {},
         }
       },
@@ -622,6 +636,8 @@ export function apply(ctx: Context, config: Config = {}): void {
       },
       /* jscpd:ignore-end */
     })
+    // Keep the model's required fields separate from the schema defineTool uses for execution and replay.
+    return { ...tool, parameters: { ...tool.parameters, required: ['description', 'command'] } }
   }
 
   // The background surface follows the registry. The foreground-only variant

@@ -1,27 +1,31 @@
 /**
- * Output renderer registry: drives the renderer named by `spec.output` for each `im/activity` turn whose target chat
- * resolves through `ctx.im.resolveChat({ kind: 'output' })` (per-turn {@link ImOutputIO} quoting the trigger when in
- * scope, attributed sends); re-emits `interaction/button`, `interaction/select`, `interaction/check`, and `reaction-*`
- * in admitted chats as `im/button`, `im/select`, `im/check`, and `im/reaction`.
+ * Output renderer registry: drives the renderer named by `spec.output` for each `im/activity` turn of a session that
+ * may publish (per-turn {@link ImOutputIO} with quote/thread from the trigger, attributed sends); re-emits
+ * `interaction/button`, `interaction/select` and `interaction/check` in admitted chats as `im/button`, `im/select` and
+ * `im/check`. What a control does is up to the plugin that rendered it (a renderer's stop button stops its session).
+ *
+ * Target chat per turn ({@link targetOf}): the trigger's chat when the session holds a writable binding for it (that
+ * binding's thread), else the writable home binding. A trigger of another chat is not quoted.
  *
  * Lifecycle per turn: `begin` on the activity's `start` change, `update` on every later `delta`/`tool` change, `end`
  * on the `end` change (or at {@link ImOutputRegistry.dispose}). One session's steps are serialized, so a renderer
- * never sees an `update` before its `begin` or after its `end`.
+ * never sees an `update` before its `begin` or after its `end`. The activity passed to `begin` is the latest snapshot
+ * at that moment: a change that arrived while `begin` resolved is not replayed, because a renderer renders the whole
+ * activity anyway.
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type {
-  ButtonEvent, CheckEvent, Fragment, SelectEvent, Session, StreamOptions,
+  ButtonEvent, CheckEvent, Fragment, MessageStream, SelectEvent, Session, StreamOptions,
 } from '@deepseek-ai/cordis-plugin-im-core'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import {
   ImChatKey, ImMessageKey,
-  type ImActivity, type ImActivityChange, type ImButtonEvent, type ImChat, type ImCheckEvent,
-  type ImHistory, type ImMessage, type ImMessageStream, type ImOutputIO, type ImOutputRenderer, type ImOutputs,
-  type ImReactionEvent, type ImResolveChatRequest, type ImSelectEvent, type ImSendOptions, type ImSendResult,
-  type ImSources, type ImTurnOutput,
+  type ImActivity, type ImActivityChange, type ImBinding, type ImButtonEvent, type ImChat, type ImCheckEvent,
+  type ImHistory, type ImMessage, type ImOutputIO, type ImOutputRenderer, type ImOutputs, type ImReactionEvent,
+  type ImSelectEvent, type ImSendOptions, type ImSendResult, type ImSourceConfig, type ImTurnOutput,
 } from './api.ts'
 import { ImError } from './error.ts'
-import { admitsChat, allows, isQuotedInChat } from './intake.ts'
+import { allows, admitsChat } from './intake.ts'
 import type { ImSender } from './send.ts'
 
 /** Reserved `spec.output` value that names no renderer: nothing is published unless the agent calls `im_send`. */
@@ -30,20 +34,19 @@ export const NO_OUTPUT = 'none'
 /** Maximum recent reaction event ids kept for platform redelivery deduplication. */
 const MAX_REACTION_EVENTS = 1000
 
-/** The IM host slice one rendered turn and interaction handlers read. */
+/** The IM host slice one rendered turn reads: the chat of a session, its admitting source and its history tail. */
 export interface ImOutputHost {
   chat(key: ImChatKey): ImChat | undefined
-  /** Active admission rules whose chat/user allowlists gate interactions and reactions. */
-  readonly sources: Pick<ImSources, 'list'>
+  /** The configured admission rule of a chat, whose `users` allowlist gates button clicks. */
+  source(id: string): ImSourceConfig | undefined
   readonly history: Pick<ImHistory, 'get'>
-  resolveChat(request: ImResolveChatRequest): Promise<ImChat>
 }
 
 /** What the registry needs: the host slice a rendered turn reads and the sender it publishes through. */
 export interface ImOutputDeps {
   im: ImOutputHost
-  /** The publication and attribution calls a rendered turn and interaction handlers make. */
-  sender: Pick<ImSender, 'sessionOf' | 'attributionOf' | 'send' | 'stream'>
+  /** The three publication and attribution calls a rendered turn makes. */
+  sender: Pick<ImSender, 'sessionOf' | 'send' | 'stream'>
 }
 
 /** One turn whose output is being rendered. */
@@ -227,10 +230,13 @@ export class ImOutputRegistry implements ImOutputs {
     }
     const message = this.deps.im.history.get(ImMessageKey(session.bot.id, data.message.id))
     if (message === undefined) return
-    if (data.message.chat !== undefined && !chatMatchesPlatformId(message.chat, data.message.chat.id)) return
+    if (data.message.chat !== undefined && message.chat.ref.id !== data.message.chat.id) return
     const chat = this.deps.im.chat(message.chat.key)
     if (chat === undefined) return
-    if (!this.isUserAdmitted(session.bot.id, chat, user.id)) return
+    const source = this.deps.im.source(chat.source)
+    if (source === undefined) return
+    if (!admitsChat(source, session.bot.id, chat.ref)) return
+    if (!allows(source.users, user.id)) return
     const owner = this.deps.sender.sessionOf(message.key)
     const event: ImReactionEvent = {
       action,
@@ -249,50 +255,31 @@ export class ImOutputRegistry implements ImOutputs {
   /**
    * The admitted chat of one interaction, the own message that carried the control and the session that produced it.
    *
-   * When the interaction carries a `message.id`, the stored message is looked up first so the event receives the exact
-   * stored `ImChat` (including Thread Chats whose card callbacks only report the parent chat's platform id). The
-   * interacting user is admitted across all currently active sources so renamed/migrated source ids keep working.
+   * The interacting user is admitted like any sender: an interaction must not be a way around the source's user
+   * allowlist.
    *
    * @param interaction - the core interaction event.
    * @returns the host context, or `undefined` when the chat is not admitted or the user is not allowed.
    */
   private interaction(interaction: ButtonEvent | SelectEvent | CheckEvent):
     { chat: ImChat; message?: ImMessage; session?: SessionId } | undefined {
-    const key = interaction.message === undefined
-      ? undefined
-      : ImMessageKey(interaction.bot.id, interaction.message.id)
-    const candidate = key === undefined ? undefined : this.deps.im.history.get(key)
-    const message = candidate !== undefined && chatMatchesPlatformId(candidate.chat, interaction.chat.id)
-      ? candidate
-      : undefined
-    let chat: ImChat | undefined
-    let owner: SessionId | undefined
-    if (message !== undefined) {
-      chat = this.deps.im.chat(message.chat.key)
-      owner = this.deps.sender.sessionOf(message.key)
-    } else {
-      if (candidate === undefined && key !== undefined) {
-        const attributed = this.deps.sender.attributionOf(key)
-        if (attributed !== undefined) {
-          const attributedChat = this.deps.im.chat(attributed.chat)
-          if (attributedChat !== undefined && chatMatchesPlatformId(attributedChat, interaction.chat.id)) {
-            chat = attributedChat
-            owner = attributed.session
-          }
-        }
-      }
-      chat ??= this.deps.im.chat(ImChatKey(interaction.bot.id, interaction.chat.id))
-    }
+    const chat = this.deps.im.chat(ImChatKey(interaction.bot.id, interaction.chat.id))
     if (chat === undefined) return
-    if (!this.isUserAdmitted(interaction.bot.id, chat, interaction.user.id)) return
+    const source = this.deps.im.source(chat.source)
+    // The rule this chat was admitted by is gone (a config edit removed it), while its record survives in
+    // `im_messages`. Refuse the interaction: skipping the allowlist there would let every member of the old chat press
+    // a control the session still owns, `/stop` included.
+    if (source === undefined) return
+    // The rule may also still exist without this chat in its list, which is how an operator narrows one source. The
+    // next inbound frame is re-admitted against the current rules, so the controls have to be as well.
+    if (!admitsChat(source, interaction.bot.id, interaction.chat)) return
+    if (!allows(source.users, interaction.user.id)) return
+    const candidate = interaction.message === undefined
+      ? undefined
+      : this.deps.im.history.get(ImMessageKey(interaction.bot.id, interaction.message.id))
+    const message = candidate?.chat.key === chat.key ? candidate : undefined
+    const owner = message === undefined ? undefined : this.deps.sender.sessionOf(message.key)
     return { chat, ...message === undefined ? {} : { message }, ...owner === undefined ? {} : { session: owner } }
-  }
-
-  /** Whether any currently active source admits `(bot, chat.ref)` and allows `userId`. */
-  private isUserAdmitted(bot: string, chat: ImChat, userId: string): boolean {
-    return this.deps.im.sources.list().some(
-      source => admitsChat(source, bot, chat.ref) && allows(source.users, userId),
-    )
   }
 
   /** End every open turn output (service shutdown). */
@@ -301,10 +288,7 @@ export class ImOutputRegistry implements ImOutputs {
     const open = [...this.open.values()]
     this.open.clear()
     this.seenReactions.clear()
-    await Promise.all(open.map((entry) => {
-      entry.activity = { ...entry.activity, disposed: true }
-      return this.close(entry)
-    }))
+    await Promise.all(open.map(entry => this.close(entry)))
   }
 
   // -------------------------------------------------------------------------------------------------------------
@@ -336,8 +320,7 @@ export class ImOutputRegistry implements ImOutputs {
       if (change !== 'start') return
       const id = activity.session.output
       if (id === undefined || id === NO_OUTPUT) return
-      const output = await this.begin(activity, id)
-      this.open.set(sessionId, { turn: activity.turn, activity, output })
+      this.open.set(sessionId, { turn: activity.turn, activity, output: this.begin(activity, id) })
       return
     }
     entry.activity = activity
@@ -349,27 +332,16 @@ export class ImOutputRegistry implements ImOutputs {
     await this.close(entry)
   }
 
-  /** Resolve the renderer and the target chat via `im/resolve-chat` and start one turn; undefined when ineligible. */
-  private async begin(activity: ImActivity, id: string): Promise<ImTurnOutput | undefined> {
+  /** Resolve the renderer and the home chat and start one turn; undefined when ineligible. */
+  private begin(activity: ImActivity, id: string): ImTurnOutput | undefined {
     const record = activity.session
     const renderer = this.renderers.get(id)
     if (renderer === undefined) {
       this.ctx.logger.warn('IM session %s names the unknown output renderer %s', record.sessionId, id)
       return undefined
     }
-    let target: ImChat
-    try {
-      target = await this.deps.im.resolveChat({
-        session: record,
-        kind: 'output',
-        purpose: 'output',
-        ...activity.trigger === undefined ? {} : { trigger: activity.trigger },
-      })
-    } catch (error: unknown) {
-      if (error instanceof ImError && error.code === 'access') return undefined
-      this.ctx.logger.warn('IM output %s failed to resolve chat for session %s: %s', id, record.sessionId, error)
-      return undefined
-    }
+    const target = targetOf(activity)
+    if (target === undefined) return undefined
     try {
       return renderer.begin(activity, this.io(activity, target))
     } catch (error: unknown) {
@@ -395,14 +367,13 @@ export class ImOutputRegistry implements ImOutputs {
   }
 
   /**
-   * The per-turn sink: attribution to the session; the trigger is quoted only when it is still stored in `im_messages`
-   * and belongs to `target` (or is `target`'s parent root message when `target` is a thread chat).
+   * The per-turn sink: attribution to the session; the trigger is quoted (in its thread, else the binding's) only
+   * when it belongs to the target chat and is still stored in `im_messages` (omitting `quote` otherwise).
    */
-  private io(activity: ImActivity, target: ImChat): ImOutputIO {
-    const chat = target.key
-    const trigger = activity.trigger !== undefined && isQuotedInChat(target, activity.trigger)
-      ? activity.trigger
-      : undefined
+  private io(activity: ImActivity, target: ImBinding): ImOutputIO {
+    const { chat } = target
+    const trigger = activity.trigger?.chat.key === chat ? activity.trigger : undefined
+    const thread = trigger?.thread?.id ?? target.thread
     // Quote the trigger only while it is still stored in `im_messages`: if retention or `maxRecords` evicted it
     // before or during the turn, `quoteId()` would reject the send with `access` and drop the turn output.
     const sendOptions = (): ImSendOptions => {
@@ -411,22 +382,30 @@ export class ImOutputRegistry implements ImOutputs {
         : undefined
       return {
         session: activity.session.sessionId,
-        fitLimit: true,
         ...quote === undefined ? {} : { quote },
+        ...thread === undefined ? {} : { thread },
       }
     }
     return {
       chat,
-      stream: (streamOptions?: ImSendOptions & StreamOptions): Promise<ImMessageStream> =>
+      stream: (streamOptions?: StreamOptions): Promise<MessageStream> =>
         this.deps.sender.stream(chat, { ...sendOptions(), ...streamOptions }),
-      send: (content: Fragment, options?: ImSendOptions): Promise<ImSendResult> =>
-        this.deps.sender.send(chat, content, { ...sendOptions(), ...options }),
+      send: (content: Fragment): Promise<ImSendResult> => this.deps.sender.send(chat, content, sendOptions()),
     }
   }
 }
 
-/** Whether a platform-reported chat id matches `chat` directly or as the enclosing parent chat of a thread chat. */
-function chatMatchesPlatformId(chat: ImChat, platformChatId: string): boolean {
-  return chat.ref.id === platformChatId
-    || (chat.ref.type === 'thread' && chat.ref.parent?.id === platformChatId)
+/**
+ * The binding one turn renders into: the trigger's chat when the session holds a writable binding for it, else the
+ * writable home binding; undefined when the session may publish into neither.
+ * @param activity - the turn, with its session record and trigger.
+ * @returns the writable binding (chat and thread) the turn's output targets.
+ */
+export function targetOf(activity: ImActivity): ImBinding | undefined {
+  const { bindings } = activity.session
+  const chat = activity.trigger?.chat.key
+  // A trigger's chat decides where the turn renders: falling back to the home binding published one chat's work into
+  // another chat, which that chat's readers never asked for and cannot attribute.
+  if (chat !== undefined) return bindings.find(binding => binding.chat === chat && binding.writable)
+  return bindings.find(binding => binding.home === true && binding.writable)
 }

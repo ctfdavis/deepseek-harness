@@ -1,8 +1,6 @@
 /** Remote-stream transport for page-owned client entry reconciliation, rebuilt code replacement, and synced configuration. */
 import type { Context } from '@deepseek-ai/cordis'
-import {
-  RemoteSnapshotStream, RemoteStreamCarrierError, type ClientRemote, type RemoteStreamCarrierFailure,
-} from '@deepseek-ai/dsh-api-gateway/client'
+import { RemoteSnapshotStream, RemoteStreamCarrierError, type RemoteStreamCarrierFailure } from '@deepseek-ai/dsh-api-gateway/client'
 import type {} from '@deepseek-ai/dsh-api-remote-access/client'
 import type {} from '@deepseek-ai/dsh-client-modules/client'
 // This package mounts its own namespace, so the channel does not depend on the api-remotes assembly being replaceable.
@@ -39,7 +37,9 @@ async function *reconnectWhileReloading(open: () => AsyncIterable<PluginsEventFr
 }
 
 /** The generated `pluginEvents` client method this plugin calls. */
-type PluginEventsNamespace = Pick<ClientRemote['pluginEvents'], 'follow'>
+interface PluginEventsNamespace {
+  follow(signal: AbortSignal): AsyncIterable<PluginsEventFrame>
+}
 
 /** Receivers of one followed stream. */
 interface PluginEventSinks {

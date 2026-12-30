@@ -21,7 +21,7 @@
       "path": "../store"
     },
     {
-      "path": "../../context/file-reference/tsconfig.client.json"
+      "path": "../../context/file-reference"
     },
     {
       "path": "../../core/session"

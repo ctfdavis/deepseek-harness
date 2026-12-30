@@ -47,7 +47,8 @@ function resolveTitlePrefix(titlePrefix: string | undefined): string {
  */
 export default class SidechatController extends TypertRemoteService {
   static inject = [
-    'sessions', 'sessionProjections', 'sessionController', 'sessionQuery', 'workspaceRegistry', 'systemPrompt',
+    'agents', 'sessions', 'sessionProjections', 'sessionController', 'sessionQuery', 'agentDefaultModel',
+    'workspaceRegistry', 'systemPrompt',
   ]
 
   private readonly serviceCtx: Context

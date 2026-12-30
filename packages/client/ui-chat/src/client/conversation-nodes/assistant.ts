@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {
-  AssistantBlock, ConversationLocation, ConversationMatch,
+  AssistantBlock, AssistantMessageNode, ConversationLocation, ConversationMatch,
   ConversationNodeContext, ConversationNodeDefinition,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
@@ -9,7 +9,7 @@ import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
 import type { AssistantChatData } from '../contract/chat-nodes.ts'
 import { CHAT_SYNTHETIC_SEQ_OFFSETS, chatNode } from './common.ts'
 import {
-  emptyAssistantBlock, toAssistantBlock, toAssistantBlocks,
+  emptyAssistantBlock, isTokenDelta, toAssistantBlock, toAssistantBlocks,
 } from './event-projection.ts'
 
 declare module '../contract/chat-nodes.ts' {
@@ -35,6 +35,7 @@ interface AssistantState {
   readonly visibleBlocks: number
   readonly firstVisibleSeq: number | undefined
   readonly firstVisibleTime: number | undefined
+  readonly firstTokenTime: number | undefined
   readonly final: ConversationMatch | undefined
   readonly usage: unknown
 }
@@ -48,6 +49,7 @@ function initialState(turn: number, step: number): AssistantState {
     visibleBlocks: 0,
     firstVisibleSeq: undefined,
     firstVisibleTime: undefined,
+    firstTokenTime: undefined,
     final: undefined,
     usage: undefined,
   }
@@ -74,6 +76,13 @@ function hasInterruptionEvidence(blocks: readonly AssistantBlock[]): boolean {
   })
 }
 
+function resetForRetry(state: AssistantState): AssistantState {
+  return {
+    ...initialState(state.turn, state.step),
+    firstTokenTime: state.firstTokenTime,
+  }
+}
+
 function updateChunk(
   state: AssistantState,
   chunk: StreamChunk,
@@ -83,7 +92,8 @@ function updateChunk(
   if (chunk.type === 'tool-call-delta') {
     const previous = state.blocks[chunk.index]
     if (previous?.kind === 'tool-call' && previous.callId !== ''
-      && (chunk.name === undefined || chunk.name === previous.name)) return state
+      && (chunk.name === undefined || chunk.name === previous.name)
+      && (state.firstTokenTime !== undefined || !isTokenDelta(chunk))) return state
   }
   const blocks = [...state.blocks]
   let changedIndex = -1
@@ -145,6 +155,7 @@ function updateChunk(
     next[changedIndex] = nextVisible
     visibleByIndex = next
   }
+  const firstToken = isTokenDelta(chunk)
   return {
     ...state,
     blocks,
@@ -152,6 +163,9 @@ function updateChunk(
     visibleBlocks,
     ...visibleBlocks > 0 && state.firstVisibleSeq === undefined
       ? { firstVisibleSeq: seq, firstVisibleTime: time }
+      : {},
+    ...firstToken && state.firstTokenTime === undefined
+      ? { firstTokenTime: time }
       : {},
   }
 }
@@ -187,7 +201,7 @@ function closedBoundary(location: ConversationLocation): { seq: number; time: nu
 function finalNode(
   state: AssistantState,
   context: ConversationNodeContext<AssistantState>,
-): AssistantChatData['finalNode'] {
+): AssistantMessageNode | undefined {
   const final = state.final
   if (final?.event.type === 'assistant/message') {
     const event = final.event
@@ -200,6 +214,11 @@ function finalNode(
       step: state.step,
       blocks: toAssistantBlocks(event.data.message.content),
       usage: event.data.usage,
+      timing: {
+        stepStartTime: context.start?.event.time ?? null,
+        firstTokenTime: state.firstTokenTime ?? null,
+        completedTime: event.time,
+      },
       ...event.data.interrupted === true ? { interrupted: true } : {},
     }
   }
@@ -233,26 +252,44 @@ function fallbackState(context: ConversationNodeContext<AssistantState>): Assist
       continue
     }
     if (match.event.type === 'llm/retry' && state !== undefined) {
-      state = initialState(state.turn, state.step)
+      state = resetForRetry(state)
     }
   }
   return state
 }
 
-function projectAssistant(context: ConversationNodeContext<AssistantState>): AssistantChatData | undefined {
+interface AssistantProjection {
+  readonly data: AssistantChatData
+  readonly anchorSeq: number
+  readonly visible: boolean
+  readonly settled: AssistantMessageNode | undefined
+}
+
+function projectAssistant(context: ConversationNodeContext<AssistantState>): AssistantProjection | undefined {
   const state = context.state ?? fallbackState(context)
   if (state === undefined) return undefined
   const settled = finalNode(state, context)
-  let status: AssistantChatData['status'] = 'running'
-  if (settled !== undefined) status = settled.interrupted === true ? 'interrupted' : 'settled'
+  const blocks = settled?.blocks ?? compactBlocks(state.blocks)
+  const visible = settled === undefined ? state.visibleBlocks > 0 : hasVisibleContent(blocks)
+  const status = settled?.interrupted === true
+    ? 'interrupted'
+    : settled === undefined ? 'running' : 'settled'
+  const anchorSeq = (settled?.interrupted === true ? settled.seq : state.firstVisibleSeq ?? settled?.seq)
+    ?? context.matches[0]?.event.seq ?? 0
+  const time = settled?.time ?? state.firstVisibleTime ?? context.matches[0]?.event.time ?? 0
   return {
-    status,
-    turn: state.turn,
-    step: state.step,
-    blocks: settled?.blocks ?? compactBlocks(state.blocks),
-    time: settled?.time ?? state.firstVisibleTime ?? context.matches[0]?.event.time ?? 0,
-    ...state.usage === undefined ? {} : { usage: state.usage },
-    ...settled === undefined ? {} : { finalNode: settled },
+    anchorSeq,
+    visible,
+    settled,
+    data: {
+      status,
+      turn: state.turn,
+      step: state.step,
+      blocks,
+      time,
+      ...state.usage === undefined ? {} : { usage: state.usage },
+      ...settled === undefined ? {} : { finalNode: settled },
+    },
   }
 }
 
@@ -288,7 +325,7 @@ export const assistantDefinition: ConversationNodeDefinition<AssistantState> = {
     }
     if (match.event.type === 'assistant/message') return settleMessage(context.state, match, match.event)
     if (match.event.type === 'llm/retry') {
-      return initialState(context.state.turn, context.state.step)
+      return resetForRetry(context.state)
     }
     return context.state
   },
@@ -304,10 +341,10 @@ export const assistantDefinition: ConversationNodeDefinition<AssistantState> = {
     if (projected === undefined) return null
     return {
       kind: 'step',
-      turn: projected.turn,
-      step: projected.step,
+      turn: projected.data.turn,
+      step: projected.data.step,
       key: 'assistant-step',
-      value: projected,
+      value: projected.data,
     }
   },
   buildViewNode: (context) => {

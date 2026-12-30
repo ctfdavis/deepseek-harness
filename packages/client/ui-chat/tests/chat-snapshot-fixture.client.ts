@@ -1,7 +1,7 @@
 import type {
   AssistantChatData, AssistantMessageNode, ChatConversationViewNode, ChatNode, ChatSnapshot, ConversationNode,
   ChatLocationNodeIndex, ChatNodeProcessSource, ChatNodeSource, ChatNodeStore,
-  ChatTurnProcessPresentation, CompactionSummaryNode, FinalAssistantChatData,
+  ChatTurnProcessPresentation, CompactionSummaryNode, FinalAssistantChatData, LegacyConversationSlice,
   PartialAssistant, RunningToolCall, ToolCallBlock, TurnNavigationItem,
 } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {
@@ -246,7 +246,7 @@ class FixtureTurnDataStore implements ConversationLocationDataStore<Conversation
   }
 }
 
-/** Positions the production Definitions declare for the kinds this fixture projects. */
+/** Positions the production Definitions declare for the legacy kinds this fixture projects. */
 function fixtureGroupTree(kind: string, inTurn: boolean): ChatGroupTree | undefined {
   switch (kind) {
     // A fixture user message inside a Turn stands for its opening human input.
@@ -300,39 +300,37 @@ function settledNode(
   }
 }
 
-/** Inputs for scripting messages and Turn boundaries in Chat component tests. */
-export interface ChatFixtureInput {
+/** Build the canonical Chat fixture corresponding to one legacy test slice. */
+export function chatSnapshotFixture(input: {
   readonly nodes?: readonly ConversationNode[]
   readonly partial?: PartialAssistant | null
   readonly runningCalls?: readonly RunningToolCall[]
-  readonly turnTimings?: ReadonlyMap<number, { readonly startTime: number; readonly endTime?: number }>
+  readonly turnTimings?: LegacyConversationSlice['turnTimings']
   /** Recorded ends exist without starts; missing end times follow the fixture's seq × 1000 convention. */
-  readonly turnEnds?: ReadonlyMap<number, number>
+  readonly turnEnds?: LegacyConversationSlice['turnEnds']
   /** End reasons by turn; absent turns end `completed`. */
   readonly turnEndReasons?: ReadonlyMap<number, TurnEndReason>
   /** Per-turn usage buckets; production derives these from session events. */
   readonly turnUsages?: ReadonlyMap<number, TurnTokenUsage> | undefined
-}
-
-/**
- * Build a keyed Chat snapshot for component tests.
- * @param input - Transcript and Turn facts to publish.
- * @param previous - Prior snapshot whose keyed sources continue to serve mounted rows.
- * @returns The updated Chat target.
- */
-export function chatSnapshotFixture(input: ChatFixtureInput = {}, previous?: ChatSnapshot): ChatSnapshot {
-  const { nodes: messages = EMPTY, partial = null, runningCalls = EMPTY, turnTimings, turnEnds } = input
-  const turnNumbers = new Set([...(turnTimings?.keys() ?? EMPTY), ...(turnEnds?.keys() ?? EMPTY)])
-  for (const node of messages) {
+} = {}, previous?: ChatSnapshot): ChatSnapshot {
+  const legacy: LegacyConversationSlice = {
+    nodes: input.nodes ?? EMPTY,
+    partial: input.partial ?? null,
+    runningCalls: input.runningCalls ?? EMPTY,
+    turnTimings: input.turnTimings ?? new Map(),
+    turnEnds: input.turnEnds ?? new Map(),
+  }
+  const turnNumbers = new Set([...legacy.turnTimings.keys(), ...legacy.turnEnds.keys()])
+  for (const node of legacy.nodes) {
     if ('turn' in node && typeof node.turn === 'number') turnNumbers.add(node.turn)
   }
-  if (partial !== null) turnNumbers.add(partial.turn)
-  for (const call of runningCalls) turnNumbers.add(call.turn)
+  if (legacy.partial !== null) turnNumbers.add(legacy.partial.turn)
+  for (const call of legacy.runningCalls) turnNumbers.add(call.turn)
   const turns = new Map<number, TurnLocation>()
   const turnData = new Map<number, FixtureTurnDataStore>()
   for (const turn of [...turnNumbers].sort((left, right) => left - right)) {
-    const timing = turnTimings?.get(turn)
-    const endSeq = turnEnds?.get(turn)
+    const timing = legacy.turnTimings.get(turn)
+    const endSeq = legacy.turnEnds.get(turn)
     const previousData = previous?.timeline.turns.get(turn)?.data
     const data = previousData instanceof FixtureTurnDataStore ? previousData : new FixtureTurnDataStore()
     turnData.set(turn, data)
@@ -351,13 +349,13 @@ export function chatSnapshotFixture(input: ChatFixtureInput = {}, previous?: Cha
     })
   }
   const linkedCompactions = new Set<CompactionSummaryNode>()
-  const nodes = messages.flatMap((node, index): ChatConversationViewNode[] => {
+  const nodes = legacy.nodes.flatMap((node, index): ChatConversationViewNode[] => {
     if (node.kind === 'command' && node.name === 'compact') {
       const sourceSeq = node.outcome?.kind === 'success' ? node.outcome.sourceEventSeq : undefined
       // The checkpoint lands after the summary event that the settlement cites.
       const compaction = sourceSeq === undefined
         ? undefined
-        : messages.find((candidate): candidate is CompactionSummaryNode =>
+        : legacy.nodes.find((candidate): candidate is CompactionSummaryNode =>
           candidate.kind === 'compaction' && candidate.summaryEventSeq === sourceSeq)
       if (node.outcome === null || compaction !== undefined) {
         if (compaction !== undefined) linkedCompactions.add(compaction)
@@ -373,17 +371,17 @@ export function chatSnapshotFixture(input: ChatFixtureInput = {}, previous?: Cha
     }
     if (node.kind === 'compaction' && linkedCompactions.has(node)) return []
     const inferredTurn = node.kind === 'tool-result'
-      ? messages.slice(0, index).findLast(
+      ? legacy.nodes.slice(0, index).findLast(
         (candidate): candidate is AssistantMessageNode => candidate.kind === 'assistant',
       )?.turn
       : undefined
     return [settledNode(node, turns, inferredTurn)]
   })
-  if (partial !== null) {
-    const turn = turns.get(partial.turn)
+  if (legacy.partial !== null) {
+    const turn = turns.get(legacy.partial.turn)
     nodes.push({
-      key: `fixture:assistant:${partial.turn}:${partial.step}`,
-      id: `${partial.turn}:${partial.step}`,
+      key: `fixture:assistant:${legacy.partial.turn}:${legacy.partial.step}`,
+      id: `${legacy.partial.turn}:${legacy.partial.step}`,
       target: 'chat',
       kind: 'assistant-step',
       anchorSeq: Number.MAX_SAFE_INTEGER - 1,
@@ -391,14 +389,14 @@ export function chatSnapshotFixture(input: ChatFixtureInput = {}, previous?: Cha
       visibility: 'visible',
       data: {
         status: 'running',
-        turn: partial.turn,
-        step: partial.step,
-        blocks: partial.blocks,
+        turn: legacy.partial.turn,
+        step: legacy.partial.step,
+        blocks: legacy.partial.blocks,
         time: 0,
       },
     })
   }
-  for (const call of runningCalls) {
+  for (const call of legacy.runningCalls) {
     const turn = turns.get(call.turn)
     nodes.push({
       key: `fixture:tool:${call.callId}`,
@@ -486,11 +484,11 @@ export function chatSnapshotFixture(input: ChatFixtureInput = {}, previous?: Cha
     }
   }
   nodes.sort((left, right) => left.anchorSeq - right.anchorSeq || left.key.localeCompare(right.key))
-  for (const [turnNumber, endSeq] of turnEnds ?? EMPTY) {
+  for (const [turnNumber, endSeq] of legacy.turnEnds) {
     const turn = turns.get(turnNumber)
     const dataStore = turnData.get(turnNumber)
     if (turn === undefined || dataStore === undefined) continue
-    const closing = messages
+    const closing = legacy.nodes
       .filter((candidate): candidate is AssistantMessageNode => candidate.kind === 'assistant'
         && candidate.turn === turnNumber
         && candidate.blocks.some(block => block.kind === 'text' && block.text.trim() !== ''))
@@ -545,7 +543,11 @@ export function chatSnapshotFixture(input: ChatFixtureInput = {}, previous?: Cha
     : new FixtureLocationIndex()
   locations.replace(byTurn)
   store.replaceProcesses(order, locations)
-  const timeline = { turnOrder: [...turns.keys()], turns }
+  const timeline = previous !== undefined
+    && previous.legacy.turnTimings === legacy.turnTimings
+    && previous.legacy.turnEnds === legacy.turnEnds
+    ? previous.timeline
+    : { turnOrder: [...turns.keys()], turns }
   const openingTurns = store.values().flatMap((node) => {
     const location = node.location
     return isAtOrOutside(node, 'exchange') && (location.kind === 'turn' || location.kind === 'step') ? [location.turn.turn] : []
@@ -567,5 +569,6 @@ export function chatSnapshotFixture(input: ChatFixtureInput = {}, previous?: Cha
     locations,
     navigation: { items: () => items },
     timeline,
+    legacy,
   }
 }

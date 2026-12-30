@@ -1,7 +1,16 @@
 /**
- * Validates workspace search exclusions for Host evaluation. A bare name matches at any depth. A path
- * containing a slash is workspace-relative. Directory exclusions include descendants.
- * @see [Search](../../README.md#search)
+ * Search exclusion rules and the search preferences that carry them.
+ *
+ * A rule names files and directories the workspace search leaves out, by name
+ * or by path. A path without `/` is a name and matches every file or directory
+ * of that name at any depth; a path with `/` is relative to the workspace root
+ * and matches that one file or directory. An excluded directory's contents are
+ * left out with it. This module keeps the editable list, checks what the
+ * reader types, and reads the list back from a stored value; the Host's
+ * workspace search applies the rules.
+ *
+ * The list records no origin: a default path the reader removed and then
+ * added again by hand counts as a default that is present.
  */
 
 /** One exclusion rule as the settings list shows and stores it. */

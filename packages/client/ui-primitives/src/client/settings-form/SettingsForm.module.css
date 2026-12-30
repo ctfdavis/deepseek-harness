@@ -5,10 +5,6 @@
   flex-direction: column;
 }
 
-.form[data-flush-start] > :first-child {
-  padding-top: 0;
-}
-
 .readOnly,
 .unavailable {
   margin: 0 0 12px;

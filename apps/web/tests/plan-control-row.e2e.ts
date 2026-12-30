@@ -43,8 +43,8 @@ async function controlLayout(page: Page) {
       const rect = element.getBoundingClientRect()
       return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0
     }
-    const label = trigger.querySelector('[data-model-id]')
-    const icon = trigger.querySelector('svg[data-icon="dsw-icon-data-outline-regular"]')
+    const label = trigger.querySelector(':scope > span')
+    const icon = trigger.querySelector(':scope > svg')
     if (label === null || icon === null) throw new Error('model trigger label or icon is missing')
     const rect = row.getBoundingClientRect()
     const controls = Array.from(row.querySelectorAll('button')).filter(visible)

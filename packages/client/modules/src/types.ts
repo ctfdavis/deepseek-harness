@@ -2,4 +2,4 @@
 export type {
   BootManifest, BootModuleRow, BootPluginRow, WebBootBatch, WebBootBatchPhase, WebBootEntry, WebBootGraph,
   WebBootRelease,
-} from './protocol.ts'
+} from './client/manifest.ts'

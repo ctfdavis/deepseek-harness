@@ -74,6 +74,7 @@
             "wait_agent",
             "web_fetch",
             "web_search",
+            "workflow",
             "write"
           ]
         },
@@ -137,6 +138,7 @@
             "wait_agent",
             "web_fetch",
             "web_search",
+            "workflow",
             "write"
           ]
         },
@@ -213,6 +215,7 @@
             "wait_agent",
             "web_fetch",
             "web_search",
+            "workflow",
             "write"
           ]
         },

@@ -32,7 +32,7 @@
       "path": "../../account/deepseek-account"
     },
     {
-      "path": "../../host/webserver/tsconfig.host.json"
+      "path": "../../host/webserver"
     },
     {
       "path": "../../core/session"
@@ -41,7 +41,7 @@
       "path": "../../core/session-store"
     },
     {
-      "path": "../../compaction/compaction/tsconfig.host.json"
+      "path": "../../compaction/compaction"
     },
     {
       "path": "../../llm/llm"

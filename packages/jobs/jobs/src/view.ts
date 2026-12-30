@@ -38,7 +38,8 @@ export type JobKind = JobKindMap[keyof JobKindMap]
 
 /**
  * Stream label of one output chunk. `stdout` and `stderr` reach the model's
- * consuming read. Only observers see producer narration marked as `log`. Consumers treat an unrecognized label like an
+ * consuming read; `log` marks producer narration (a workflow's phase lines)
+ * that only observers see. Consumers treat an unrecognized label like an
  * absent one.
  */
 export type JobChannel = 'stdout' | 'stderr' | 'log'

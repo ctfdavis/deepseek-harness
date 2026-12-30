@@ -1,7 +1,15 @@
 /**
- * Launches noninteractive PowerShell through ctx.subprocess. Pass the entire command as one argument to
- * -Command so PowerShell alone parses quoting and Windows paths.
- * @see [Running commands](../README.md#running-commands)
+ * Local PowerShell Service Provider for the bash capability seam. Each command runs
+ * as `pwsh -NoLogo -NoProfile -NonInteractive -Command <command>` in a managed
+ * process spawned through `ctx.subprocess`; the executor owns command
+ * defaulting, deadlines and cause classification, the model-friendly terminal
+ * environment, and the model-facing stdout/stderr merge for background reads.
+ *
+ * The command string is passed as ONE argv element to `-Command`: PowerShell
+ * itself parses the text, and no intermediate shell exists, so there is no
+ * shell-quoting layer to escape (the `bash -c` string domain has no
+ * equivalent here). Native Win32 paths (`C:\...`) pass through unchanged.
+ *
  * @module @deepseek-ai/dsh-pwsh-local
  */
 

@@ -15,9 +15,6 @@
       "path": "../../../vendor/im/core"
     },
     {
-      "path": "../../../vendor/im/markdown"
-    },
-    {
       "path": "../../core/agent"
     },
     {
@@ -51,7 +48,7 @@
       "path": "../../util/values"
     },
     {
-      "path": "../../compaction/compaction/tsconfig.host.json"
+      "path": "../../compaction/compaction"
     },
     {
       "path": "../../llm/token-meter"

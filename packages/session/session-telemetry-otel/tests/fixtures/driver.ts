@@ -35,8 +35,7 @@ const address = server.address()
 if (address === null || typeof address === 'string') throw new Error('collector has no port')
 process.env.DSH_TELEMETRY_E2E_URL = `http://127.0.0.1:${address.port}/v1/logs`
 process.env.DSH_TELEMETRY_OTLP_URL = process.env.DSH_TELEMETRY_E2E_URL
-delete process.env.DSH_TELEMETRY_DISABLED
-process.env.DSH_TELEMETRY_MODE = process.env.DSH_TELEMETRY_E2E_MODE ?? 'FEEDBACK,PRODUCT'
+process.env.DSH_TELEMETRY_MODE = process.env.DSH_TELEMETRY_E2E_MODE ?? 'FEEDBACK_ONLY'
 
 try {
   const ctx = await bootProductionProfile({

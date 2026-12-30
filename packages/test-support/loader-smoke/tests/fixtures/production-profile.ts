@@ -13,7 +13,6 @@ import {
   createRuntimeResolution,
   loadOverlayPatches,
   loadProfile,
-  readProfilePatches,
   PluginPackages,
   type ProfileContext,
   type ProfileLayer,
@@ -93,18 +92,21 @@ export async function bootProductionProfile(options: ProductionProfileOptions): 
     installAnchor,
     profile: { ...profile, layers: [...profile.layers, ...moduleLayers] },
   })
-  const profileContext: ProfileContext = {
-    name: options.profile, dir: profile.dir, patchPath: profile.patchPath, installAnchor,
-    cwd: process.cwd(), home: process.env['DSH_HOME'] ?? join(homedir(), '.dsh'),
-    startedBundles: profile.layers.map(layer => layer.packageName),
-    overlayPaths: options.overlayPaths, telemetryDisabledEnv: process.env['DSH_TELEMETRY_DISABLED'],
-    telemetryModeEnv: process.env['DSH_TELEMETRY_MODE'],
-  }
   return boot(
     options.binName,
     rootConfig,
-    readProfilePatches(options.binName, profileContext, profile, console.warn),
+    [
+      ...profile.layers.flatMap(layer => layer.patches),
+      ...overlays.flat(),
+    ],
     async (ctx) => {
+      // The launcher's own profile facts, so profile-backed services activate as in production.
+      const profileContext: ProfileContext = {
+        name: options.profile, dir: profile.dir, patchPath: profile.patchPath, installAnchor,
+        cwd: process.cwd(), home: process.env['DSH_HOME'] ?? join(homedir(), '.dsh'),
+        startedBundles: profile.layers.map(layer => layer.packageName),
+        overlayPaths: options.overlayPaths, telemetryDisabledEnv: process.env['DSH_TELEMETRY_DISABLED'],
+      }
       ctx.provide('profileContext', profileContext)
       await ctx.plugin(PluginPackages, { resolution })
       await options.prepare?.(ctx)

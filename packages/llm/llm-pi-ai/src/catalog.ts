@@ -1,7 +1,14 @@
 /**
- * Merges profile overrides with installed model defaults. Validate before saving changes. Stored invalid
- * entries retain diagnostics without blocking valid models on the same route.
- * @see [Resolve the model catalog](../README.md#resolve-the-model-catalog)
+ * Materialization of one provider route's model catalog. The installed pi-ai
+ * catalog supplies defaults keyed by model id, and a profile's own model
+ * entries override them field by field, so a route naming a catalog provider
+ * stays configuration-free while a route pi-ai has never heard of is fully
+ * describable from `cordis.patch.yml`.
+ *
+ * Strict resolution rejects unserviceable models before settings writes.
+ * Deferred resolution retains their diagnostics so stored catalog drift does
+ * not prevent inspection, repair, or requests to independently valid models.
+ *
  * @module dsh-llm-pi-ai/catalog
  */
 

@@ -7,18 +7,11 @@
   },
   "files": [
     "src/index.ts",
-    "src/types.ts",
-    "src/workspaces.ts"
+    "src/types.ts"
   ],
   "references": [
     {
       "path": "../../../vendor/cordis"
-    },
-    {
-      "path": "../../../vendor/schemastery"
-    },
-    {
-      "path": "../../core/agent"
     },
     {
       "path": "../../core/session"
@@ -27,16 +20,13 @@
       "path": "../../experimental/exec-host"
     },
     {
-      "path": "../../experimental/exec-host-policy"
+      "path": "../../experimental/tool-exec-host"
     },
     {
       "path": "../../fs/fs-exec-host"
     },
     {
       "path": "../../typert/protocol"
-    },
-    {
-      "path": "../../util/atomic-write"
     },
     {
       "path": "../../util/error"

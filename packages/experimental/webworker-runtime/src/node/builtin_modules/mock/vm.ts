@@ -1,6 +1,7 @@
 /**
- * `node:vm` stub. Plugins can import the module and receive an unsupported-operation error
- * when they try to compile a script in a separate realm.
+ * `node:vm` stub. Script compilation in a separate realm has no browser
+ * counterpart; the self-modification and workflow rows mount and report the gap
+ * when they try to compile.
  */
 import { notImplementedFail } from '../../notImplementedFail.ts'
 

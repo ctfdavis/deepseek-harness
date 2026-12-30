@@ -16,7 +16,6 @@ import { PluginPackages } from '@deepseek-ai/dsh-app-boot'
 import DeepSeekLlmApiExtensionRegistry from '@deepseek-ai/dsh-deepseek-llm-api-extensions'
 import * as PluginInventory from '../src/index.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { registerTestAgent } from '@deepseek-ai/dsh-agent-loop-testkit'
 
 const contexts: Context[] = []
 const roots: string[] = []
@@ -198,7 +197,7 @@ describe('DeepSeek plugin package inventory', () => {
 
     const id = brandString<SessionId>('bare-agent')
     const agentScope = createScope(ctx, {})
-    await registerTestAgent(ctx, { id, ctx: agentScope.ctx, session: { id } } as unknown as Agent)
+    await ctx.agents.register({ id, ctx: agentScope.ctx, session: { id } } as unknown as Agent)
     const bare = await ctx.deepseekLlmApiExtensions.prepare({ body: { messages: [] }, ...endpoint, sessionId: id })
     expect(bare.fields.dsh_plugin_packages?.packages).toEqual([{ name: 'host-only', version: '3.0.0' }])
   })
@@ -313,7 +312,7 @@ describe('DeepSeek plugin package inventory', () => {
     await ctx.agentPresets.mount(agentScope.ctx)
     const id = brandString<SessionId>('preset-agent')
     const agent = { id, ctx: agentScope.ctx, session: { id } } as unknown as Agent
-    await registerTestAgent(ctx, agent)
+    await ctx.agents.register(agent)
     const modules = ctx.agentPresets.inspectCompositions(agentScope.ctx)
       .flatMap(row => row.modules).filter(row => row.moduleName === 'preset-only/plugin.mjs')
     expect(modules.map(row => row.useHostBase)).toEqual([true, false])

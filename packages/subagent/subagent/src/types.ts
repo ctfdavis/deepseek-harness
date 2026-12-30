@@ -150,11 +150,7 @@ export interface SubagentCapabilities {
  * shares these task options and defines its own label and cancellation policy.
  */
 export interface SubagentStartRequest {
-  /**
-   * Initial child directory; relative paths resolve against the parent's current directory. Omitted inherits that
-   * directory at start. A local child that starts on its parent's execution host starts in its parent's directory:
-   * a `cwd` whose normalized path differs from that directory fails the start with `EXEC_HOST_CWD_UNSUPPORTED`.
-   */
+  /** Initial child directory; relative paths resolve against the parent's current directory. Omitted inherits that directory at start. */
   readonly cwd?: string
   /**
    * Independent preset id; omission joins the parent's current generation.

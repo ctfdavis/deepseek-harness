@@ -17,19 +17,16 @@ describe('desktop single-instance ownership', () => {
   })
 
   it('routes a later launch to the primary process', () => {
-    let secondInstance: Parameters<DesktopSingleInstanceApplication['on']>[1] | undefined
+    let secondInstance: (() => void) | undefined
     const focus = vi.fn()
     const application = {
-      requestSingleInstanceLock: vi.fn(() => true),
+      requestSingleInstanceLock: () => true,
       quit: vi.fn(),
-      on: vi.fn((_event: 'second-instance', listener: Parameters<DesktopSingleInstanceApplication['on']>[1]) => { secondInstance = listener }),
+      on: vi.fn((_event: 'second-instance', listener: () => void) => { secondInstance = listener }),
     } satisfies DesktopSingleInstanceApplication
 
-    const launch = { appImagePath: '/old', appVersion: '1.0' }
-    expect(claimDesktopSingleInstance(application, focus, launch)).toBe(true)
-    expect(application.requestSingleInstanceLock).toHaveBeenCalledWith(launch)
-    secondInstance?.({}, [], '/', { ...launch, appImagePath: '/new' })
-    expect(focus).toHaveBeenCalledWith({ ...launch, appImagePath: '/new' })
+    expect(claimDesktopSingleInstance(application, focus)).toBe(true)
+    secondInstance?.()
     expect(focus).toHaveBeenCalledOnce()
   })
 })

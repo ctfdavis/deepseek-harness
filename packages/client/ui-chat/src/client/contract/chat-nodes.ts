@@ -42,13 +42,12 @@ export interface AssistantChatData {
   readonly blocks: readonly AssistantBlock[]
   readonly time: number
   readonly usage?: unknown
-  /** Settled reply or interrupted prefix. Trajectory owns per-step timing. */
-  readonly finalNode?: Omit<AssistantMessageNode, 'timing'>
+  readonly finalNode?: AssistantMessageNode
 }
 
 /** Settled or interrupted Assistant payload with its durable presentation node. */
 export type FinalAssistantChatData = AssistantChatData & {
-  readonly finalNode: NonNullable<AssistantChatData['finalNode']>
+  readonly finalNode: AssistantMessageNode
 }
 
 /** Root Tool row payload; the root lifecycle owns all recursive subcalls. */

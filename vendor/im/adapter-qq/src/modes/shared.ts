@@ -18,7 +18,6 @@ import { COST_PLAIN } from '@deepseek-ai/cordis-plugin-im-core'
 import type { QqKeyboard, QqKeyboardButton, QqMessageRequest } from '../api.ts'
 import type { QQConfig } from '../config.ts'
 import { layoutKeyboard } from '../keyboard.ts'
-import type { QqUploadExtra } from '../prepare.ts'
 
 /** Paragraph boundary inside the node stream. */
 export interface BlockNode { kind: 'block' }
@@ -77,39 +76,13 @@ export type QqDraft =
   | { msg_type: 2; content: string; keyboard?: QqKeyboard; images?: readonly InlineImageNode[] }
   | { msg_type: 7; tag: MediaNode['tag']; media: ResourceRef }
 
-/**
- * Serialized envelope for a `msg_type: 2` message whose inline image(s) fell back to `/files` `file_info` keys
- * and must be sent as standalone `msg_type: 7` media attachment(s).
- */
-export interface QqMarkdownFallbackPayload {
-  /** Primary `msg_type: 2` request body (sent when visible markdown content or a keyboard remains). */
-  message: QqMessageRequest
-  /** Standalone `msg_type: 7` `file_info` keys to send after the markdown message (or alone). */
-  fallbackMedia: readonly string[]
-}
-
-/** Serialized payload of both QQ modes: a plain `QqMessageRequest` or a Markdown fallback envelope. */
-export type QqSerializedPayload = QqMessageRequest | QqMarkdownFallbackPayload
-
-/**
- * Type guard for {@link QqMarkdownFallbackPayload}.
- *
- * @param value - serialized payload value.
- * @returns `true` when `value` carries a primary message and fallback `file_info` media attachments.
- */
-export function isMarkdownFallbackPayload(value: unknown): value is QqMarkdownFallbackPayload {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
-  const candidate = value as { message?: unknown; fallbackMedia?: unknown }
-  return Boolean(candidate.message && typeof candidate.message === 'object' && Array.isArray(candidate.fallbackMedia))
-}
-
 /** Append-stream patch: text appended to the previous draft's content. */
 export interface QqPatch { append: string }
 
 export interface QqTypes {
   node: QqNode
   draft: QqDraft
-  payload: QqSerializedPayload
+  payload: QqMessageRequest
   patch: QqPatch
 }
 
@@ -329,58 +302,35 @@ function imageSize(value: number | undefined): string {
   return value !== undefined && Number.isFinite(value) && value > 0 ? `${Math.round(value)}px` : '0px'
 }
 
-/** Read typed upload metadata attached by `prepare.ts`, when present. */
-function readUploadExtra(value: unknown): Partial<QqUploadExtra> | undefined {
-  return value && typeof value === 'object' ? value as Partial<QqUploadExtra> : undefined
-}
-
 /**
- * Replace every image placeholder with the markdown image QQ renders, or strip it into `fallbackMedia` when the
- * upload had to fall back to chat-scoped `/files` `file_info`.
+ * Replace every image placeholder with the markdown image QQ renders.
  *
- * The alt text loses characters that would terminate the markdown tag, existing `qqbot-media://` / `http(s)://` URIs
- * pass through without double-prefixing, and detected pixel dimensions fill in when the element omitted `width` /
- * `height`.
+ * The alt text loses the characters that would end the tag, and the source is the uploaded resource's
+ * `qqbot-media://` reference: `prepare` uploaded it for this chat, so a public URL and a local file take one path.
  *
  * @param content - assembled content carrying the placeholders.
  * @param images - images of this draft, indexed by those placeholders.
  * @param resolved - uploaded keys of the prepared message.
- * @returns the rendered markdown content plus any fallback `file_info` keys to send as `msg_type: 7`.
+ * @returns the content QQ receives.
  */
 function resolveImages(
   content: string,
   images: readonly InlineImageNode[],
   resolved: ReadonlyMap<ResourceRef, ResolvedResource>,
-): { content: string; fallbackMedia: string[] } {
+): string {
   let out = content
-  const fallbackMedia: string[] = []
   images.forEach((image, index) => {
     const token = imageToken(index)
     if (!out.includes(token)) return
-    const entry = resolved.get(image.ref)
-    const key = entry?.key
-    const extra = readUploadExtra(entry?.extra)
-    if (key !== undefined && (extra?.markdownFallbackFileInfo === true || extra?.markdownImage === false)) {
-      fallbackMedia.push(key)
-      out = out.split(token).join('')
-      return
-    }
+    const key = resolved.get(image.ref)?.key
     const alt = image.alt.replace(/[[\]#]/g, '')
     // Without a key the upload did not happen, so the alt text is all that is left to show.
-    if (key === undefined) {
-      out = out.split(token).join(alt)
-      return
-    }
-    const url = /^(?:qqbot-media|https?):\/\//i.test(key) ? key : `qqbot-media://${key}`
-    const width = image.width ?? extra?.width
-    const height = image.height ?? extra?.height
-    const rendered = `![${alt} #${imageSize(width)} #${imageSize(height)}](${url})`
+    const rendered = key === undefined
+      ? alt
+      : `![${alt} #${imageSize(image.width)} #${imageSize(image.height)}](qqbot-media://${key})`
     out = out.split(token).join(rendered)
   })
-  if (fallbackMedia.length) {
-    out = out.replace(/\n{3,}/g, '\n\n').trim()
-  }
-  return { content: out, fallbackMedia }
+  return out
 }
 
 /**
@@ -488,22 +438,14 @@ export function assemble(nodes: QqNode[], ctx: RenderContext<QqTypes>, settings:
 }
 
 /** `serialize` of both modes: the request body without the passive fields (`send.ts` fills them). */
-export function serialize(msg: Prepared<QqDraft>): QqSerializedPayload {
+export function serialize(msg: Prepared<QqDraft>): QqMessageRequest {
   const draft = msg.draft
   switch (draft.msg_type) {
     case 0:
       return { msg_type: 0, content: draft.content }
     case 2: {
-      if (!draft.images?.length) {
-        return { msg_type: 2, markdown: { content: draft.content }, ...draft.keyboard ? { keyboard: draft.keyboard } : {} }
-      }
-      const { content, fallbackMedia } = resolveImages(draft.content, draft.images, msg.resolved)
-      const message: QqMessageRequest = {
-        msg_type: 2,
-        markdown: { content },
-        ...draft.keyboard ? { keyboard: draft.keyboard } : {},
-      }
-      return fallbackMedia.length ? { message, fallbackMedia } : message
+      const content = draft.images?.length ? resolveImages(draft.content, draft.images, msg.resolved) : draft.content
+      return { msg_type: 2, markdown: { content }, ...draft.keyboard ? { keyboard: draft.keyboard } : {} }
     }
     case 7: {
       const resolved = msg.resolved.get(draft.media)

@@ -18,7 +18,7 @@ import type { ReplayOverrideDoc } from '@deepseek-ai/dsh-llm-replay'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import {
   acknowledgeReloadConnectionLoss, assertFixtureInventory, captureStableAria, compareOrRefreshGolden, fixtureUserPrompts,
-  launchWebScaffold, recordFixture, seedSession, watchConsole, webSnapshotMode, type LaunchOptions, type WebScaffold,
+  launchWebScaffold, recordFixture, seedSession, watchConsole, webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
 import { createChatScrollFixture } from './chat-scroll-fixture.ts'
 import { openSettings, connectFreshWorkspace, expandOwningTurnProcess, newEnglishPage, saveFailureShot, WEB_FIXTURE_TIME } from './support.ts'
@@ -80,10 +80,11 @@ describe('web e2e: assistant IconActions wait for the turn to end', () => {
   })
 
   /** Boot scaffold + page, materializing the sidecar before the replay row installs. */
-  async function launch(options: Pick<LaunchOptions, 'paceMs' | 'extraOverlayPath'> & {
-    buildOverride?: (sidecarHome: string) => ReplayOverrideDoc
-  } = {}): Promise<void> {
-    const { buildOverride, ...replayOptions } = options
+  async function launch(
+    buildOverride?: (sidecarHome: string) => ReplayOverrideDoc,
+    // Throughput snapshots require a nonzero interval between replayed chunks.
+    paceMs = 1,
+  ): Promise<void> {
     sessionEvents = []
     browser = await chromium.launch()
     page = await newEnglishPage(browser)
@@ -100,15 +101,16 @@ describe('web e2e: assistant IconActions wait for the turn to end', () => {
       overridePath = join(sidecarDir, 'replay.override.json')
       await writeFile(overridePath, JSON.stringify(buildOverride(sidecarDir)))
     }
-    const replay = {
-      replayFixture: FIXTURE,
-      ...overridePath === undefined ? {} : { replayOverride: overridePath },
-      compareReplaySession: overridePath === undefined,
-      // Throughput snapshots require a nonzero interval between replayed chunks.
-      paceMs: 1,
-      ...replayOptions,
-    }
-    scaffold = await launchWebScaffold(MODE === 'record' ? {} : replay)
+    scaffold = await launchWebScaffold(
+      MODE === 'record'
+        ? {}
+        : {
+          replayFixture: FIXTURE,
+          ...(overridePath === undefined ? {} : { replayOverride: overridePath }),
+          compareReplaySession: overridePath === undefined,
+          paceMs,
+        },
+    )
     scaffold.ctx.on('session/event', (_session, event: SessionEvent) => { sessionEvents.push(event) })
     tripwire = watchConsole(page)
     await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
@@ -140,31 +142,14 @@ describe('web e2e: assistant IconActions wait for the turn to end', () => {
     await settled
   })
 
-  it.skipIf(MODE === 'record')('keeps usage without estimating activity from a loaded reply', async () => {
-    await launch({ extraOverlayPath: fileURLToPath(new URL('./no-session-stats.overlay.yml', import.meta.url)) })
-    onTestFailed(() => saveFailureShot(page, 'web-e2e-usage-only'))
-    const { settled } = await sendPrompt()
-    await settled
-    await page.getByText('DONE', { exact: true }).waitFor()
-    const dock = page.locator('[data-composer-dock]')
-    await dock.getByRole('button', { name: '15.8K tok · Cache hit 50%' }).waitFor()
-    expect(await dock.locator('[data-composer-stat="activity"]').count()).toBe(0)
-    const reading = await captureStableAria(page, '[data-composer-dock]', scaffold!.workspaceCwd)
-    await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'usage-only.expected.md'), reading, MODE)
-    expect(tripwire.pageErrors).toEqual([])
-    expect(tripwire.warnings).toEqual([])
-  })
-
   it.skipIf(MODE === 'record')('withholds the footer while the turn runs and grants it at turn/end', async () => {
     expect(fixtureUserPrompts(await readFile(FIXTURE, 'utf8'))).toEqual([PROMPT])
     let marker = ''
     // Patch the SECOND call: the first one delivers the narration and the tool
     // call as recorded, so the park happens with a durable mid-turn message.
-    await launch({
-      buildOverride: (sidecarHome) => {
-        marker = join(sidecarHome, '.hang-ready')
-        return { patches: [{ at: 1, entry: { kind: 'hang', readyFile: marker } }] }
-      },
+    await launch((sidecarHome) => {
+      marker = join(sidecarHome, '.hang-ready')
+      return { patches: [{ at: 1, entry: { kind: 'hang', readyFile: marker } }] }
     })
     onTestFailed(() => saveFailureShot(page, 'web-e2e-turn-tail-actions'))
     // The barrier is armed before the park and awaited only after the stop
@@ -212,7 +197,7 @@ describe('web e2e: assistant IconActions wait for the turn to end', () => {
   }, 120_000)
 
   it.skipIf(MODE === 'record')('shows exact completed-Turn usage and expands its available facts', async () => {
-    await launch({ paceMs: 5 })
+    await launch(undefined, 5)
     onTestFailed(() => saveFailureShot(page, 'web-e2e-turn-usage-expanded'))
     const { settled } = await sendPrompt(120_000)
     await settled
@@ -254,7 +239,7 @@ describe('web e2e: assistant IconActions wait for the turn to end', () => {
   }, 120_000)
 
   it.skipIf(MODE === 'record')('folds the Turn process after the completed reply becomes the answer', async () => {
-    await launch({ paceMs: 5 })
+    await launch(undefined, 5)
     onTestFailed(() => saveFailureShot(page, 'web-e2e-turn-tail-actions-completed'))
     const { settled } = await sendPrompt()
     await settled
@@ -333,7 +318,7 @@ describe('web e2e: assistant IconActions wait for the turn to end', () => {
   }, 60_000)
 
   it.skipIf(MODE === 'record')('keeps a focused process member open when the completed reply arrives', async () => {
-    await launch({ paceMs: 200 })
+    await launch(undefined, 200)
     onTestFailed(() => saveFailureShot(page, 'web-e2e-turn-tail-actions-focused'))
     const { settled } = await sendPrompt()
     const tool = page.getByRole('button', { name: 'Bash Print alpha to stdout' })
@@ -358,7 +343,7 @@ describe('web e2e: assistant IconActions wait for the turn to end', () => {
       SNAPSHOT_DIR,
       [
         'completed.expected.md', 'focused.expected.md', 'running.expected.md', 'session.v3.jsonl',
-        'settled.expected.md', 'usage-expanded.expected.md', 'usage-only.expected.md',
+        'settled.expected.md', 'usage-expanded.expected.md',
       ],
     )
   })

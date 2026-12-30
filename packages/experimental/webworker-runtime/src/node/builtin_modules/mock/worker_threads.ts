@@ -1,6 +1,8 @@
 /**
- * `node:worker_threads` stub. The browser host reports its own main-thread identity.
- * Constructing a nested worker is unsupported.
+ * `node:worker_threads` stub. Nested workers are unsupported, so the workflow
+ * plugin body mounts and fails on use. The
+ * thread-identity values are real: they say "this is the main thread", which is
+ * what the worker host is from the tree's point of view.
  */
 import { notImplementedFail } from '../../notImplementedFail.ts'
 

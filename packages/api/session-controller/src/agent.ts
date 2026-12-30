@@ -467,11 +467,7 @@ export class ApiSessionAgentController {
     return recorded === requested || (recorded !== undefined && recorded === await this.canonical(requested))
   }
 
-  /**
-   * Agent options every Agent this controller creates or resumes receives.
-   * @returns options whose provider, model, and reasoning effort are read from the default selection on each access.
-   */
-  agentOptions(): AgentOptions {
+  private agentOptions(): AgentOptions {
     const defaults = this.ctx.agentDefaultModel
     // A Session that records no selection or request follows default changes.
     return {

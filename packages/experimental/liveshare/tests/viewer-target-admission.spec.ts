@@ -215,7 +215,7 @@ describe('viewer target admission through the share-viewer policy and the real G
       .toMatchObject({ data: 'Kg==' })
   })
 
-  it.each(['session/events', 'session/follow'])(
+  it.each(['session/page', 'session/follow'])(
     'refuses %s naming a hidden Session or carrying two identities', async (method) => {
       const fixture = await harness()
       for (const [request, reason] of [
@@ -229,7 +229,7 @@ describe('viewer target admission through the share-viewer policy and the real G
         // A lone Session identity names a Session this reader cannot see.
         [{ sessionId: privateSession }, 'liveshare/read-only'],
       ] as const) {
-        if (method === 'session/events') {
+        if (method === 'session/page') {
           expect(await fixture.reader.answer('share', call(method, { ...request, throughSeq: 0 }), actor))
             .toMatchObject(deniedBy(method, reason))
           continue
@@ -244,7 +244,7 @@ describe('viewer target admission through the share-viewer policy and the real G
   it('lets the Session Controller refuse a subagent address naming the reader\u2019s fork under another parent', async () => {
     const fixture = await harness()
     const address = { kind: 'subagent', parentSessionId: privateSession, childSessionId: child, mode: 'continuable' }
-    const answer = await fixture.reader.answer('share', call('session/events', { address, throughSeq: 0 }), actor)
+    const answer = await fixture.reader.answer('share', call('session/page', { address, throughSeq: 0 }), actor)
     expect(answer).toMatchObject({
       status: 200,
       body: { result: { ok: false, error: { code: 'subagent/unauthorized', details: { childSessionId: child } } } },
@@ -279,11 +279,9 @@ describe('viewer target admission through the share-viewer policy and the real G
       expect(await fixture.reader.answer('share', { op: 'stream-next', id }, actor))
         .toMatchObject({ status: 200, body: { values: [{ type: 'snapshot', header: { id: sessionId } }] } })
       await fixture.reader.answer('share', { op: 'stream-cancel', id }, actor)
-      const request = { address: { kind: 'session' as const, sessionId }, throughSeq: 0 }
-      const history = await fixture.controller.events(request, new AbortController().signal)
-      expect(await fixture.reader.answer('share', call('session/events', request), actor)).toEqual({
-        status: 200, body: { type: 'server-response', rpcId: 'rpc-session/events', result: { ok: true, value: history } },
-      })
+      expect(await fixture.reader.answer('share', call('session/page', {
+        address: { kind: 'session', sessionId }, throughSeq: 0,
+      }), actor)).toMatchObject({ status: 200, body: { result: { ok: true } } })
     }
     await Promise.all(fixture.agents.map(agent => agent.whenIdle()))
     expect(fixture.followup).not.toHaveBeenCalled()

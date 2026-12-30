@@ -15,9 +15,6 @@
       "path": "../../../vendor/cordis"
     },
     {
-      "path": "../../api/gateway/tsconfig.client.json"
-    },
-    {
       "path": "../../api/remotes/tsconfig.client.json"
     },
     {
@@ -45,9 +42,6 @@
       "path": "../../client/ui-slots"
     },
     {
-      "path": "../../client/ui-workspace/tsconfig.client.json"
-    },
-    {
       "path": "../../core/session"
     },
     {
@@ -55,9 +49,6 @@
     },
     {
       "path": "../../typert/protocol"
-    },
-    {
-      "path": "../../util/values"
     }
   ]
 }

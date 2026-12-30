@@ -3,7 +3,6 @@
  * domains.
  */
 import { z } from 'zod'
-import type { ChatRef } from '@deepseek-ai/cordis-plugin-im-core'
 import { defineDomain, domainTable, type Domain } from '@deepseek-ai/dsh-storage-domain'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { ImChatKey, ImMessage, ImMessageKey, ImOutcome } from './api.ts'
@@ -31,11 +30,7 @@ export interface StoredMessage {
 export interface StoredChat {
   key: ImChatKey
   bot: string
-  ref: ChatRef
-  /** Parent chat key when `ref.type === 'thread'`. */
-  parent?: ImChatKey
-  /** Root message key in the parent chat when `ref.type === 'thread'`. */
-  rootMessage?: ImMessageKey
+  ref: { id: string; type: 'direct' | 'group' | 'topic'; name?: string }
   source: string
   /** Last assigned seq. */
   seq: number
@@ -83,20 +78,6 @@ function isStoredOutcome(value: unknown): value is ImOutcome {
   return value.kind === 'ignored' && (value.reason === undefined || typeof value.reason === 'string')
 }
 
-const baseChatRefSchema = z.object({
-  id: z.string(),
-  type: z.enum(['direct', 'group', 'topic']),
-  name: z.exactOptional(z.string()),
-})
-
-const chatRefSchema = z.object({
-  id: z.string(),
-  type: z.enum(['direct', 'group', 'topic', 'thread']),
-  name: z.exactOptional(z.string()),
-  parent: z.exactOptional(baseChatRefSchema),
-  rootMessageId: z.exactOptional(z.string()),
-})
-
 const eventSchema = z.object({
   digest: z.string(), message: z.exactOptional(storedMessageKey), receivedAt: z.number(),
 })
@@ -109,14 +90,9 @@ const messageSchema = z.object({
   storedAt: z.number(),
 })
 const chatSchema = z.object({
-  key: storedChatKey,
-  bot: z.string(),
-  ref: chatRefSchema,
-  parent: z.exactOptional(storedChatKey),
-  rootMessage: z.exactOptional(storedMessageKey),
-  source: z.string(),
-  seq: z.number().int().nonnegative(),
-  updatedAt: z.number(),
+  key: storedChatKey, bot: z.string(),
+  ref: z.object({ id: z.string(), type: z.enum(['direct', 'group', 'topic']), name: z.exactOptional(z.string()) }),
+  source: z.string(), seq: z.number().int().nonnegative(), updatedAt: z.number(),
 })
 
 /**

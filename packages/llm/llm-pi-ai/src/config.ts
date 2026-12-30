@@ -1,7 +1,17 @@
 /**
- * Validates dictionary and standalone provider profiles. Installed routes inherit catalog defaults. Keep
- * usable models alongside diagnostics on read, but validate every changed profile before saving.
- * @see [Configure provider routes](../README.md#configure-provider-routes)
+ * Configuration schema and provider-profile validation for the pi-ai adapter.
+ * Profiles are a dict keyed by provider route, so the composition base and a
+ * user-settings layer merge per provider and the route set is structural.
+ * A provider row configures one more route with the same profile fields,
+ * written flat beside its route key.
+ *
+ * A route key is not required to name an installed pi-ai provider. When it does,
+ * that provider's endpoint, protocol, display name, and model catalog are the
+ * profile's defaults and the profile overrides them field by field; when it does
+ * not, the profile is the whole provider declaration. Stored reads retain
+ * catalog diagnostics beside serviceable models; writes validate every changed
+ * provider before persistence. Self-contained profile constraints apply to both.
+ *
  * @module dsh-llm-pi-ai/config
  */
 import type { Volatile } from '@deepseek-ai/cordis'
@@ -62,12 +72,8 @@ export const DEFAULT_MAX_REQUEST_IMAGES = 50
 export const DEFAULT_IMAGE_OFFLOAD_COUNT_QUANTUM = 10
 /** Number of equal image allocations used to derive the default hard per-image byte limit. */
 export const DEFAULT_REQUEST_IMAGE_BUDGET_COUNT = 20
-/** Matches the attachment normalizer's default total-pixel budget of 2048 × 2048 pixels. */
+/** Default total-pixel budget preserves the complete 2048px normalized attachment. */
 export const DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET = 2048 * 2048
-/** Maximum image width in pixels when neither the route nor the catalog specifies it. */
-export const DEFAULT_REQUEST_IMAGE_MAX_WIDTH = 2000
-/** Maximum image height in pixels when neither the route nor the catalog specifies it. */
-export const DEFAULT_REQUEST_IMAGE_MAX_HEIGHT = 2000
 /** Fallback hard per-image byte cap when the catalog declares none, before sharing the aggregate budget. */
 export const DEFAULT_REQUEST_IMAGE_MAX_BYTES = 1024 * 1024
 
@@ -197,7 +203,7 @@ export interface PiAiProviderProfile {
   requestImageBudgetCount?: number
   /** Total-pixel budget for each deterministic inline request version. */
   requestImagePixelBudget?: number
-  /** Sets both request image limits in pixels. Omission uses the catalog width and height, defaulting each missing limit to 2000. */
+  /** Maximum width and height for each request image; omission uses the selected pi-ai model's resize limits. */
   requestImageMaxDimension?: number
   /**
    * Hard per-image encoded-byte cap overriding the selected model's base64 budget.

@@ -34,7 +34,6 @@ export interface SettingsSectionItem {
  */
 export interface ConfigLedger {
   readonly items: readonly OfficialItem[]
-  readonly itemControls: ReadonlySet<string>
   readonly bundles: ReadonlySet<string>
   readonly rows: ReadonlySet<string>
   readonly sections: readonly SettingsSectionItem[]
@@ -50,7 +49,7 @@ export function rowConfigKey(bundle: string, rowId: string): string {
   return `${bundle}#${rowId}`
 }
 
-const SLOTS = ['plugins.item', 'plugins.item.control', 'plugins.bundle.config', 'plugins.row.config', 'settings.section'] as const
+const SLOTS = ['plugins.item', 'plugins.bundle.config', 'plugins.row.config', 'settings.section'] as const
 
 /**
  * Project the configuration ledgers as one observable the page binds.
@@ -60,8 +59,8 @@ const SLOTS = ['plugins.item', 'plugins.item.control', 'plugins.bundle.config', 
 export function configLedgerSource(ctx: ClientContext): HostObservable<ConfigLedger> {
   let versions: readonly number[] = []
   let revision = -1
-  let ledger: ConfigLedger = { items: [], itemControls: new Set(), bundles: new Set(), rows: new Set(), sections: [] }
-  const keysOf = (name: 'plugins.item.control' | 'plugins.bundle.config' | 'plugins.row.config'): ReadonlySet<string> =>
+  let ledger: ConfigLedger = { items: [], bundles: new Set(), rows: new Set(), sections: [] }
+  const keysOf = (name: 'plugins.bundle.config' | 'plugins.row.config'): ReadonlySet<string> =>
     new Set(ctx.slots.entries(name).flatMap(entry => entry.options.key === undefined ? [] : [entry.options.key]))
   return {
     getSnapshot: () => {
@@ -76,7 +75,6 @@ export function configLedgerSource(ctx: ClientContext): HostObservable<ConfigLed
             id: entry.options.id ?? '',
             label: resolveSlotLabel(entry.options.label) ?? '',
           })),
-          itemControls: keysOf('plugins.item.control'),
           bundles: keysOf('plugins.bundle.config'),
           rows: keysOf('plugins.row.config'),
           sections: ctx.slots.entries('settings.section').map((entry) => {

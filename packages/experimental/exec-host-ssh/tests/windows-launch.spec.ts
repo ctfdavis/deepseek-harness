@@ -23,9 +23,7 @@ function invocation(command: string, native: boolean): [string, string[]] {
 
 function execute(command: string, input: string | Uint8Array | undefined, native: boolean) {
   const [program, args] = invocation(command, native)
-  // The replayed destination is this machine, whose own rg an empty PATH keeps out of the bootstrap.
-  const env = native ? process.env : { ...process.env, PATH: '' }
-  const result = spawnSync(program, args, { input, timeout: 10_000, windowsVerbatimArguments: native, env })
+  const result = spawnSync(program, args, { input, timeout: 10_000, windowsVerbatimArguments: native })
   if (result.error !== undefined) throw result.error
   return result
 }

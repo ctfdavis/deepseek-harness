@@ -30,7 +30,7 @@
       "path": "../../../vendor/schemastery"
     },
     {
-      "path": "../../host/webserver/tsconfig.host.json"
+      "path": "../../host/webserver"
     },
     {
       "path": "../../typert/protocol"

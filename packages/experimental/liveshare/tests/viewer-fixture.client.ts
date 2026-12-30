@@ -240,9 +240,9 @@ interface FixtureFollowRequest {
   readonly assistantStream?: true
 }
 
-interface FixtureEventsRequest {
+interface FixturePageRequest {
   readonly address: FixtureSessionAddress
-  readonly throughSeq?: number
+  readonly throughSeq: number
   readonly beforeSeq?: number
   readonly maxMessages?: number
   readonly turnWindow?: FixtureTurnWindow
@@ -432,7 +432,7 @@ const FIXTURE_SESSION_READS = [
   'commands/list', 'fileReferences/list', 'goals/get', 'goals/edit',
   'goals/clear', 'goals/complete', 'goals/create', 'goals/pause', 'goals/resume', 'job/list', 'job/follow',
   'session/attachment', 'session/control', 'session/follow', 'session/list',
-  'session/events', 'session/projections', 'sessionReferenceResolver/candidates', 'skills/list',
+  'session/page', 'session/projections', 'sessionReferenceResolver/candidates', 'skills/list',
   'userQuestions/answer', 'userQuestions/attachWait', 'workspace/follow',
 ] as const
 
@@ -481,7 +481,13 @@ interface FixtureSessionApi {
   }): Promise<ConnectionRpcResult<unknown>>
   rename(request: { readonly sessionId: SessionId; readonly title: string }): Promise<ConnectionRpcResult<unknown>>
   fork(request: { readonly sessionId: SessionId; readonly atSeq?: number }): Promise<ConnectionRpcResult<unknown>>
-  events(request: FixtureEventsRequest): Promise<ConnectionRpcResult<unknown>>
+  history(request: {
+    readonly sessionId: SessionId
+    readonly throughSeq?: number
+    readonly beforeSeq?: number
+    readonly maxMessages?: number
+    readonly turnWindow?: FixtureTurnWindow
+  }): Promise<ConnectionRpcResult<unknown>>
   selectModel(request: {
     readonly sessionId: SessionId
     readonly provider: string
@@ -3427,9 +3433,8 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
       }
       return sessionOk({ sessionId: child.sessionId })
     },
-    events: async (request) => {
-      const sessionId = request.address.kind === 'session' ? request.address.sessionId : request.address.childSessionId
-      const log = logs.get(sessionId) ?? []
+    history: async (request) => {
+      const log = logs.get(request.sessionId) ?? []
       const throughSeq = request.throughSeq ?? log.length - 1
       const boundedLog = log.slice(0, throughSeq + 1)
       // Snapshot at request time, then deliver after the transit delay.
@@ -3439,7 +3444,7 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
       const delay = historyDelayMs
       if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay))
       if (doomed) throw new Error('fixture: simulated history transport failure')
-      return sessionOk({ cursor: throughSeq, ...page })
+      return sessionOk(page)
     },
     selectModel: (request) => {
       const selected: ModelSelection = {
@@ -4172,7 +4177,19 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
         case 'session/cancel': return sessionApi.cancel(
           request as Parameters<FixtureSessionApi['cancel']>[0],
         )
-        case 'session/events': return sessionApi.events(request as FixtureEventsRequest)
+        case 'session/page': {
+          const page = request as FixturePageRequest
+          const pageSessionId = page.address.kind === 'session'
+            ? page.address.sessionId
+            : page.address.childSessionId
+          return sessionApi.history({
+            sessionId: pageSessionId,
+            throughSeq: page.throughSeq,
+            ...page.beforeSeq === undefined ? {} : { beforeSeq: page.beforeSeq },
+            ...page.maxMessages === undefined ? {} : { maxMessages: page.maxMessages },
+            ...page.turnWindow === undefined ? {} : { turnWindow: page.turnWindow },
+          })
+        }
         case '$events/result': return Promise.resolve(answerRemoteEvent(parseFixtureRemoteEventResult(args)))
         case 'workspace/create': return workspaceApi.create(request as WorkspaceCreateRequest)
         case 'workspace/rename': return workspaceApi.rename(request as WorkspaceRenameRequest)

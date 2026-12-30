@@ -370,7 +370,7 @@ describe('IM bundle Loader composition', () => {
       sessionId: dispatcherGen0,
       generation: 0,
       composition,
-      chat: cmdChatKey,
+      bindings: [{ chat: cmdChatKey, writable: true, home: true }],
       createdAt: 1000,
       lastActiveAt: 1000,
     })
@@ -380,7 +380,7 @@ describe('IM bundle Loader composition', () => {
       sessionId: turnSessionId,
       generation: 0,
       composition,
-      chat: turnChatKey,
+      bindings: [{ chat: turnChatKey, writable: true, home: true }],
       createdAt: 1000,
       lastActiveAt: 1000,
     })

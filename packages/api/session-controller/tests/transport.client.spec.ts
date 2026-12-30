@@ -31,7 +31,7 @@ import type {
   SessionWireEvent,
 } from '../src/types.ts'
 
-type SessionTransportRemote = Pick<SessionRemote, 'control' | 'follow' | 'events'>
+type SessionTransportRemote = Pick<SessionRemote, 'control' | 'follow' | 'page'>
 
 const ADDRESS: SessionAddress = { kind: 'session', sessionId: 'session-1' as never }
 const AVAILABLE_CONNECTION = {
@@ -127,7 +127,7 @@ class ScriptedSessionRemote implements SessionTransportRemote {
     }
   }
 
-  events(request: SessionPageRequest): Promise<RemoteResult<SessionEventsPage>> {
+  page(request: SessionPageRequest): Promise<RemoteResult<SessionEventsPage>> {
     this.pageRequests.push(request)
     const result = this.pages.shift()
     if (result === undefined) throw new Error('no scripted Session page')

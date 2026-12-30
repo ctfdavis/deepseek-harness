@@ -133,16 +133,17 @@ describe('toPiContext', () => {
     })
   })
 
-  it('limits a tool image and preserves text order when no route policy is supplied', async () => {
+  it('converts a tool message with text and images on the image path', async () => {
     const attachment = {
       attachmentId: brandString<AttachmentId>(`sha256:${'c'.repeat(64)}`),
       mediaType: 'image/png' as const,
       bytes: 3,
-      width: 430,
-      height: 8192,
+      width: 1,
+      height: 1,
     }
-    const readImageRequest = (value: ImageAttachmentRef, target: ImageRequestTarget) =>
-      Promise.resolve({ ...requestVersion(value), width: target.width, height: target.height })
+    const readImageRequest = vi.fn((value: ImageAttachmentRef, _target: ImageRequestTarget) => (
+      Promise.resolve(requestVersion(value))
+    ))
     const context = await toPiContext({
       provider: 'openai',
       model: 'gpt-4.1',
@@ -165,7 +166,7 @@ describe('toPiContext', () => {
       content: [
         { type: 'text', text: 'before' },
         { type: 'text', text: 'middle' },
-        { type: 'text', text: expect.stringContaining(`Image ${attachment.attachmentId}; request preview 105x2000px`) as string },
+        { type: 'text', text: expect.stringContaining(`Image ${attachment.attachmentId}`) as string },
         { type: 'image', data: 'AQID', mimeType: 'image/png' },
         { type: 'text', text: 'after' },
       ],

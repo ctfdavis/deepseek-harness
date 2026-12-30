@@ -18,14 +18,14 @@
       "path": "../../../vendor/loader"
     },
     {
-      "path": "../modules/tsconfig.client.json"
+      "path": "../modules"
     },
     { "path": "../../util/package-manifest" },
     {
       "path": "../ui-renderer"
     },
     {
-      "path": "../../host/webserver/tsconfig.client.json"
+      "path": "../../host/webserver"
     }
   ],
   "exclude": [

@@ -83,10 +83,10 @@ function snapshotWith(
   nodes: ToolResultNode[],
   subCalls: readonly ToolCallBlock[],
   runningCalls: StartedToolCall[] = [],
-) {
+): ChatSnapshot {
   const nestedNodes = nodes.map(node => ({ ...node, subCalls }))
   const nestedRunningCalls = runningCalls.map(call => ({ ...call, subCalls }))
-  return { snapshot: toolChatSnapshot(nestedNodes, nestedRunningCalls), running: runningCalls.length > 0 }
+  return toolChatSnapshot(nestedNodes, nestedRunningCalls)
 }
 
 /** Test-owned AppFrame role: declares and renders the Chat view list. */
@@ -109,15 +109,15 @@ const ROOT_CHILDREN = {
 /**
  * Same real-stack bench as the toolview-slot spec: renderer, Chat target, and
  * Tool registrations; fakes only at service boundaries.
- * @param fixture - Chat target and Session activity supplied by the test.
+ * @param snapshot - Chat snapshot the conversation binding serves.
  * @param transcriptView - saved work-details mode; omitted, Chat uses its Web default.
  */
-async function bench(fixture: { snapshot: ChatSnapshot; running: boolean }, transcriptView?: TranscriptViewMode) {
+async function bench(snapshot: ChatSnapshot, transcriptView?: TranscriptViewMode) {
   const runtime = await SlotTestRuntime.create()
   runtime.ctx.provide('fileDrag', { actions: { prepare: async () => ({ start: () => true, release: () => {} }), reportFailure: () => {} }, read: () => undefined } satisfies import('@deepseek-ai/cordis').Context['fileDrag'])
   runtimes.push(runtime)
   const ctx = runtime.ctx
-  const chat = createSnapshotStore(fixture.snapshot)
+  const chat = createSnapshotStore(snapshot)
   const conversation = createSnapshotStore(EMPTY_CONVERSATION_SNAPSHOT)
   const events = new ConversationEventRegistry(ctx)
   const views = new ConversationViewRegistry(ctx)
@@ -143,7 +143,7 @@ async function bench(fixture: { snapshot: ChatSnapshot; running: boolean }, tran
   await runtime.sessions.add({
     id: SID,
     summary: { title: 'S', displayTitle: 'S', cwd: '/w' },
-    snapshot: { running: fixture.running },
+    snapshot: { running: snapshot.legacy.runningCalls.length > 0 },
   })
   await runtime.sessions.retainFor(runtime.ctx, SID, { source: 'mainView', facets: { conversation: true } }).ready
   const layout = { openDetails: vi.fn(), closeDetails: vi.fn() }
