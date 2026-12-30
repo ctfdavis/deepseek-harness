@@ -4,6 +4,7 @@
 
 import type { Agent, AgentHandle, ConsumedWorkFoldState } from '@deepseek-ai/dsh-agent'
 import { foldConsumedWorkForEvent } from '@deepseek-ai/dsh-agent'
+import { providerFailureHint, summarizeProviderFailure } from '@deepseek-ai/dsh-llm/provider-failure'
 import type { SessionEvent, SessionId, SessionLogOffset, TurnEndReason } from '@deepseek-ai/dsh-session'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import type { AssistantOutputFold } from './assistant-output.ts'
@@ -184,15 +185,27 @@ export function foldLocalResult(activation: LocalActivation, event: SessionEvent
 
 /**
  * Say why the accounting turn ended when the stop reason alone hides it: an
- * error by its code and any HTTP status, omitting its message, which may carry
- * a raw response body, and a stop the user requested.
+ * error by its safe route, code, status, cause hint, and any parsed Cloudflare
+ * Ray ID, omitting its message, which may carry a raw response body or prompt,
+ * and a stop the user requested.
  * @param ending - the accounting turn's recorded ending, if any.
+ * @param route - the route the accounting turn's agent held when it ended.
  * @returns the diagnostic text, or `undefined` for every other ending.
  */
-function endingDiagnostic(ending: TurnEndReason | undefined): string | undefined {
+function endingDiagnostic(
+  ending: TurnEndReason | undefined,
+  route?: Readonly<{ provider?: string; model?: string }>,
+): string | undefined {
   if (ending?.kind === 'error') {
-    const { code, status } = ending.error
-    return `Subagent failure (code: ${code}${status === undefined ? '' : `; HTTP status: ${status}`})`
+    const summary = summarizeProviderFailure(ending.error, route)
+    const fields: string[] = []
+    if (summary.provider !== undefined) fields.push(`provider: ${summary.provider}`)
+    if (summary.model !== undefined) fields.push(`model: ${summary.model}`)
+    fields.push(`code: ${summary.code}`)
+    if (summary.status !== undefined) fields.push(`HTTP status: ${summary.status}`)
+    fields.push(`cause: ${providerFailureHint(summary)}`)
+    if (summary.rayId !== undefined) fields.push(`Ray ID: ${summary.rayId}`)
+    return `Subagent failure (${fields.join('; ')})`
   }
   if (ending?.kind === 'aborted' && ending.reason.kind === 'user') return 'The user stopped this subagent.'
   return undefined
@@ -211,7 +224,13 @@ export function captureLocalResult(activation: LocalActivation): SubagentResult 
   if (activation.failureAt === undefined && activation.workFailure !== undefined) throw activation.workFailure.error
   const output = activation.output.collect() ?? []
   const stopReason = activation.failureAt === undefined ? epochStopReason(activation.work ?? { droppedUnrun: false }) : 'error'
-  const diagnostic = activation.failureAt === undefined ? endingDiagnostic(activation.work?.end?.data.reason) : undefined
+  // Prefer the route the turn recorded for its last request: a later selection can differ from the failed request.
+  const route = activation.failureAt === undefined
+    ? activation.handle.agent.session.requestHeader()?.config ?? activation.handle.agent.model.current()
+    : undefined
+  const diagnostic = activation.failureAt === undefined
+    ? endingDiagnostic(activation.work?.end?.data.reason, route)
+    : undefined
   const result: SubagentResult = diagnostic === undefined ? { output, stopReason } : { output, stopReason, diagnostic }
   const structured = activation.structured
   if (structured !== undefined) {

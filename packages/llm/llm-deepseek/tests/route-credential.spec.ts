@@ -37,3 +37,19 @@ it('fails a request without a credential with the provider\'s own diagnostic', a
     code: 'ACCOUNT_SIGN_IN_REQUIRED', message: 'sign in for fixture-route',
   })
 })
+
+it('reports credential presence without contacting the provider', async () => {
+  const fetchMock = vi.fn()
+  vi.stubGlobal('fetch', fetchMock)
+  const present = new DeepSeekAdapter({
+    options: connection,
+    resolveAuth: () => Promise.resolve({ headers: { authorization: 'Bearer test' } }),
+    resolveUserId: () => 'fixture-user' as AnonymousUserId,
+    prepareExtensions,
+  })
+
+  await expect(present.checkCredentialPresence('fixture-route')).resolves.toBe(true)
+  await expect(present.checkCredentialPresence('fixture-route', new AbortController().signal)).resolves.toBe(true)
+  await expect(adapterWithout().checkCredentialPresence('fixture-route')).resolves.toBe(false)
+  expect(fetchMock).not.toHaveBeenCalled()
+})

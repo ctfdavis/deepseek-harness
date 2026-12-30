@@ -201,6 +201,48 @@ describe('LlmRuntime', () => {
     expect(chunks).toEqual(SCRIPT)
   })
 
+  it('checks credential presence through the registered adapter and honors cancellation', async () => {
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    const adapter = new class extends ScriptedAdapter {
+      presence: boolean | undefined = true
+
+      override checkCredentialPresence(_provider: string, signal?: AbortSignal): Promise<boolean | undefined> {
+        signal?.throwIfAborted()
+        return Promise.resolve(this.presence)
+      }
+    }(SCRIPT)
+    const dispose = ctx.llm.registerAdapter(['presence'], adapter)
+
+    expect(await ctx.llm.checkCredentialPresence('presence')).toBe(true)
+    expect(await ctx.llm.checkCredentialPresence('presence', new AbortController().signal)).toBe(true)
+    adapter.presence = false
+    expect(await ctx.llm.checkCredentialPresence('presence')).toBe(false)
+    adapter.presence = undefined
+    expect(await ctx.llm.checkCredentialPresence('presence')).toBeUndefined()
+    dispose()
+
+    ctx.llm.registerAdapter(['default'], new ScriptedAdapter(SCRIPT))
+    expect(await ctx.llm.checkCredentialPresence('default')).toBeUndefined()
+
+    const entered = Promise.withResolvers<undefined>()
+    const controller = new AbortController()
+    const slow = new class extends ScriptedAdapter {
+      override async checkCredentialPresence(_provider: string, signal?: AbortSignal): Promise<boolean | undefined> {
+        entered.resolve(undefined)
+        await new Promise<void>((resolve) => {
+          signal?.addEventListener('abort', () => { resolve() }, { once: true })
+        })
+        return true
+      }
+    }(SCRIPT)
+    ctx.llm.registerAdapter(['slow'], slow)
+    const pending = ctx.llm.checkCredentialPresence('slow', controller.signal)
+    await entered.promise
+    controller.abort(new Error('cancelled'))
+    await expect(pending).rejects.toThrow('cancelled')
+  })
+
   it('sends complete declarations without deferred loading or developer updates on an undeclared route', async () => {
     const ctx = new Context()
     await ctx.plugin(LlmRuntime)

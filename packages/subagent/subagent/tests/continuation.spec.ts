@@ -4075,11 +4075,15 @@ describe('continuable settlement delivery', () => {
 
     await vi.waitFor(() => { expect(settlementNotices(parent)).toHaveLength(1) })
     await expect(started.result).resolves.toEqual({
-      output: [], stopReason: 'error', diagnostic: 'Subagent failure (code: RATE_LIMIT; HTTP status: 429)',
+      output: [],
+      stopReason: 'error',
+      diagnostic: 'Subagent failure (provider: mock; model: mock; code: RATE_LIMIT; HTTP status: 429; '
+        + 'cause: provider rate limited the request; wait and retry)',
     })
     expect(settlementNotices(parent)[0]!.text).toBe(
       `Background subagent ${started.name} failed before it finished.\nIt left no closing message.\n`
-      + 'Subagent failure (code: RATE_LIMIT; HTTP status: 429)',
+      + 'Subagent failure (provider: mock; model: mock; code: RATE_LIMIT; HTTP status: 429; '
+      + 'cause: provider rate limited the request; wait and retry)',
     )
   })
 
@@ -4134,7 +4138,8 @@ describe('continuable settlement delivery', () => {
     expect(hasUserText(child.events, 'second task')).toBe(false)
     expect(settlementNotices(parent)[0]!.text).toBe(
       `Background subagent ${started.name} failed before it finished.\nIts closing message:\nthe answer\n`
-      + 'Subagent failure (code: UNKNOWN)',
+      + 'Subagent failure (provider: mock; model: mock; code: UNKNOWN; '
+      + 'cause: unexpected failure; inspect the session log for details)',
     )
   })
 

@@ -114,6 +114,58 @@ beforeEach(() => {
 })
 
 describe('PiAiAdapter provider routing', () => {
+  it('reports credential presence without network I/O', async () => {
+    const profiles = () => resolveProfiles({
+      deepseek: { apiKeyEnv: 'PI_TEST_KEY', baseURL: 'https://provider.test' },
+    })
+    const present = new PiAiAdapter({
+      profiles,
+      resolveApiKey: () => Promise.resolve('test-key'),
+      auth: memoryAuth(),
+    })
+    const missing = new PiAiAdapter({
+      profiles,
+      resolveApiKey: () => Promise.reject(new LlmError('no key', 'MISSING_CREDENTIAL')),
+      auth: memoryAuth(),
+    })
+    const invalid = new PiAiAdapter({
+      profiles,
+      resolveApiKey: () => Promise.reject(new LlmError('bad key', 'INVALID_CREDENTIAL')),
+      auth: memoryAuth(),
+    })
+
+    await expect(present.checkCredentialPresence('deepseek')).resolves.toBe(true)
+    await expect(missing.checkCredentialPresence('deepseek')).resolves.toBe(false)
+    await expect(invalid.checkCredentialPresence('deepseek')).rejects.toMatchObject({ code: 'INVALID_CREDENTIAL' })
+    await expect(present.checkCredentialPresence('unowned-route')).resolves.toBeUndefined()
+  })
+
+  it('falls back to native pi-ai credentials when the reference defers', async () => {
+    const profiles = () => resolveProfiles({
+      deepseek: { baseURL: 'https://provider.test' },
+    })
+    const nativePresent = new PiAiAdapter({
+      profiles,
+      resolveApiKey: () => Promise.resolve(undefined),
+      auth: memoryAuth({ deepseek: { type: 'api_key', key: 'test-key' } }),
+    })
+    const nativeMissing = new PiAiAdapter({
+      profiles,
+      resolveApiKey: () => Promise.resolve(undefined),
+      auth: memoryAuth(),
+    })
+    const noProvider = new PiAiAdapter({
+      profiles: () => resolveProfiles({ 'unowned-route': { baseURL: 'https://provider.test' } }, 'deferred'),
+      resolveApiKey: () => Promise.resolve(undefined),
+      auth: memoryAuth(),
+    })
+    const signal = new AbortController().signal
+
+    await expect(nativePresent.checkCredentialPresence('deepseek', signal)).resolves.toBe(true)
+    await expect(nativeMissing.checkCredentialPresence('deepseek')).resolves.toBe(false)
+    await expect(noProvider.checkCredentialPresence('unowned-route')).resolves.toBeUndefined()
+  })
+
   it('resolves a catalog model dynamically and uses a private endpoint', async () => {
     const server = await mockServer([{ events: textEvents }])
     const ctx = await harness(server.url)

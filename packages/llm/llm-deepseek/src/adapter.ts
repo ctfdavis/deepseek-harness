@@ -39,6 +39,13 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
   override async resolveModel(provider: string, model: string, signal?: AbortSignal) {
     return modelInfo(await this.connection(signal), provider, model)
   }
+  override async checkCredentialPresence(_provider: string, signal?: AbortSignal): Promise<boolean | undefined> {
+    signal?.throwIfAborted()
+    const connection = this.dependencies.options()
+    const auth = await this.dependencies.resolveAuth(connection, connection.baseURL)
+    signal?.throwIfAborted()
+    return auth !== undefined
+  }
   override imageRequestPricing(_provider: string, model: string) {
     return imagePricing(this.dependencies.options(), model, this.imageAccess)
   }
