@@ -261,6 +261,20 @@ export abstract class LlmAdapter {
   }
 
   /**
+   * Check whether this adapter holds a credential for one owned provider route
+   * without contacting the provider, refreshing OAuth, or validating the
+   * credential. The default reports no answer, so callers must not treat an
+   * unsupported check as a missing credential.
+   * @param _provider - a route passed to `registerAdapter()` for this instance.
+   * @param _signal - cancellation for adapter-owned local lookups.
+   * @returns true when a credential is configured, false when none is configured,
+   *   or undefined when this adapter cannot answer without I/O.
+   */
+  checkCredentialPresence(_provider: string, _signal?: AbortSignal): Promise<boolean | undefined> {
+    return Promise.resolve(undefined)
+  }
+
+  /**
    * Bind exact model metadata and the eventual request dispatch to one adapter generation.
    * Dynamic adapters override this so settings changes between preparation and
    * dispatch cannot combine one generation's capabilities with another's endpoint.
@@ -892,6 +906,21 @@ export class LlmRuntime extends TypertRemoteService {
    */
   async resolveCallConfig(config: LlmCallConfig, signal?: AbortSignal): Promise<LlmCallConfig> {
     return (await this.resolveCallFor(this.registration(config.provider), config, signal)).config
+  }
+
+  /**
+   * Check whether a registered provider route has a credential available
+   * without contacting the provider, refreshing OAuth, or validating the
+   * credential.
+   * @param provider - registered provider route to inspect.
+   * @param signal - optional cancellation for adapter-owned local lookups.
+   * @returns true when configured, false when absent, or undefined when the adapter cannot answer without I/O.
+   */
+  async checkCredentialPresence(provider: string, signal?: AbortSignal): Promise<boolean | undefined> {
+    signal?.throwIfAborted()
+    const presence = await this.registration(provider).adapter.checkCredentialPresence(provider, signal)
+    signal?.throwIfAborted()
+    return presence
   }
 
   private async resolveCallFor(

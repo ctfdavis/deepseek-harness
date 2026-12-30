@@ -160,6 +160,20 @@ describe('dsh-tool-subagent model selection', () => {
     expect(ctx.agents.list()).toEqual([parent])
   })
 
+  it('runs credential-presence preflight for a continuable child before creating it', async () => {
+    const { ctx, parent } = await localTool()
+    const presence = vi.spyOn(ctx.llm, 'checkCredentialPresence').mockResolvedValue(false)
+    const result = await callSubagent(ctx, {
+      description: 'missing credential', prompt: 'work', provider: 'alpha', model: 'selected-model',
+    })
+
+    expect(presence).toHaveBeenCalledWith('alpha', expect.any(AbortSignal))
+    expect(result.isError).toBe(true)
+    expect(result.error?.info).toEqual({ name: 'LlmError', code: 'MISSING_CREDENTIAL' })
+    expect(text(result)).toContain('no credential is configured for child LLM route "alpha/selected-model"')
+    expect(ctx.agents.list()).toEqual([parent])
+  })
+
   it('reports an unsupported local effort as the tool preflight reports it for other providers', async () => {
     const args = { description: 'invalid effort', prompt: 'work', provider: 'alpha', model: 'selected-model', reasoning_effort: 'xhigh' }
     const { ctx: localCtx, parent: localParent } = await localTool()
@@ -648,6 +662,24 @@ describe('dsh-tool-subagent model selection', () => {
         code: 'TOOL_CONTEXT_UNAVAILABLE',
         message: 'cannot select child LLM values without an effective provider and model',
       })
+  })
+
+  it('rejects preflight when the adapter reports no configured credential', async () => {
+    const ctx = await setup({ provider: 'mock' })
+    ctx.llm.registerAdapter(['alpha'], new MockAdapter([], REASONING))
+    const presence = vi.spyOn(ctx.llm, 'checkCredentialPresence').mockResolvedValue(false)
+    await expect(preflightChildLlmRoute(
+      ctx.llm,
+      { provider: 'alpha', model: 'parent-model' },
+      undefined,
+      new AbortController().signal,
+    )).rejects.toMatchObject({
+      name: 'LlmError',
+      code: 'MISSING_CREDENTIAL',
+      message: 'no credential is configured for child LLM route "alpha/parent-model"; configure the route credential and retry',
+    })
+    expect(presence).toHaveBeenCalledWith('alpha', expect.any(AbortSignal))
+    presence.mockRestore()
   })
 
   it.each([

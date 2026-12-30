@@ -94,7 +94,7 @@ Messages 以内容块发送文本、思考、工具调用和工具结果，以 `
 
 Messages 和 Files 通过 `x-dsh-auth-token` 发送 DSH 账号 token，不加 Bearer 前缀；API 密钥通过 `x-api-key` 发送。这两条路由仅在请求携带 DSH 账号 token 时发送 `x-client-platform` 和 `x-client-version`。文件复用和模型列表缓存按端点与 `credentialHeaders ?? headers` 的哈希区分，不计入客户端元数据。两种鉴权方式均拒绝重定向。账号路由负责 HTTP 401 分类，账号服务负责使凭据失效；传输层将失败交给凭据的回调。
 
-提供方插件通过两个适配器钩子提供授权。`resolveAuth(connection, endpoint)` 返回可直接发送的 `headers`、用于计算指纹的可选 `credentialHeaders`、可选的失败回调和可选的 `revoked` 信号；未配置凭据时返回 `undefined`。凭据被撤回时，该信号结束模型请求及其文件操作，失败回调负责对此失败分类。`missingCredential(connection, provider)` 指定未配置凭据时的错误，默认为 `MISSING_CREDENTIAL`。插件通过 [`ctx.deepseekAuth`](../../account/deepseek-auth/README.zh.md) 获取两种授权；传输层不直接读取凭据。
+提供方插件通过两个适配器钩子提供授权。`resolveAuth(connection, endpoint)` 返回可直接发送的 `headers`、用于计算指纹的可选 `credentialHeaders`、可选的失败回调和可选的 `revoked` 信号；未配置凭据时返回 `undefined`。凭据被撤回时，该信号结束模型请求及其文件操作，失败回调负责对此失败分类。`missingCredential(connection, provider)` 指定未配置凭据时的错误，默认为 `MISSING_CREDENTIAL`。适配器的 `checkCredentialPresence(provider, signal?)` 会对当前连接应用 `resolveAuth`，但不进行模型或文件 I/O，因此路由预检可以在不访问提供方的情况下确认凭据已配置。插件通过 [`ctx.deepseekAuth`](../../account/deepseek-auth/README.zh.md) 获取两种授权；传输层不直接读取凭据。
 
 ### 带 thinking 与图片的流式调用
 

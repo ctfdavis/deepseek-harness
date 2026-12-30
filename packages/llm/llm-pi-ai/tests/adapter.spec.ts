@@ -114,6 +114,26 @@ beforeEach(() => {
 })
 
 describe('PiAiAdapter provider routing', () => {
+  it('reports credential presence without network I/O', async () => {
+    const profiles = () => resolveProfiles({
+      deepseek: { apiKeyEnv: 'PI_TEST_KEY', baseURL: 'https://provider.test' },
+    })
+    const present = new PiAiAdapter({
+      profiles,
+      resolveApiKey: () => Promise.resolve('test-key'),
+      auth: memoryAuth(),
+    })
+    const missing = new PiAiAdapter({
+      profiles,
+      resolveApiKey: () => Promise.reject(new LlmError('no key', 'MISSING_CREDENTIAL')),
+      auth: memoryAuth(),
+    })
+
+    await expect(present.checkCredentialPresence('deepseek')).resolves.toBe(true)
+    await expect(missing.checkCredentialPresence('deepseek')).resolves.toBe(false)
+    await expect(present.checkCredentialPresence('unowned-route')).resolves.toBeUndefined()
+  })
+
   it('resolves a catalog model dynamically and uses a private endpoint', async () => {
     const server = await mockServer([{ events: textEvents }])
     const ctx = await harness(server.url)

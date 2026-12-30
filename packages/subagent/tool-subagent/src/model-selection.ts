@@ -2,6 +2,7 @@
 
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ReasoningEffortId } from '@deepseek-ai/dsh-llm/types'
+import { LlmError } from '@deepseek-ai/dsh-llm'
 import type { LlmRuntime } from '@deepseek-ai/dsh-llm'
 import type { AgentOptions } from '@deepseek-ai/dsh-agent'
 import { SubagentError } from '@deepseek-ai/dsh-subagent'
@@ -215,4 +216,10 @@ export async function preflightChildLlmRoute(
     model,
     ...reasoningEffort === undefined ? {} : { reasoningEffort },
   }, signal)
+  if (await llm.checkCredentialPresence(provider, signal) === false) {
+    throw new LlmError(
+      `no credential is configured for child LLM route "${provider}/${model}"; configure the route credential and retry`,
+      'MISSING_CREDENTIAL',
+    )
+  }
 }

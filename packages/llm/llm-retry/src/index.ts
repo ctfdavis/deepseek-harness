@@ -11,6 +11,7 @@ import z from '@deepseek-ai/schemastery'
 import { z as zod } from 'zod'
 import type { Agent, RequestErrorAction } from '@deepseek-ai/dsh-agent'
 import type { LlmFailure, ResolvedRetryPolicy } from '@deepseek-ai/dsh-llm'
+import { formatProviderFailureLog, providerFailureKey, summarizeProviderFailure } from '@deepseek-ai/dsh-llm/provider-failure'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { RetryId } from './brand.ts'
@@ -137,6 +138,31 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
   const random = internals.random ?? Math.random
   const lifetime = new AbortController()
   const active = new Set<Promise<RequestErrorAction>>()
+  const failureCounts = new Map<string, number>()
+
+  /** Record one sanitized provider failure without retaining its message. */
+  function logProviderFailure(agent: Agent, provider: string, failure: LlmFailure): void {
+    if (failure.code === 'ABORTED') return
+    const current = agent.model.current()
+    const model = current?.provider === provider ? current.model : undefined
+    const summary = summarizeProviderFailure(failure, {
+      provider,
+      ...model === undefined ? {} : { model },
+    })
+    const key = providerFailureKey(summary)
+    const count = (failureCounts.get(key) ?? 0) + 1
+    failureCounts.set(key, count)
+    ctx.logger.warn(`llm-retry: provider failure ${formatProviderFailureLog(summary, count)}`)
+  }
+
+  /** Keep diagnostic reporting from affecting the recovery decision. */
+  function reportProviderFailure(agent: Agent, provider: string, failure: LlmFailure): void {
+    try {
+      logProviderFailure(agent, provider, failure)
+    } catch (_reportingFailed) {
+      // Provider-failure reporting is observational and must not change recovery.
+    }
+  }
 
   function track(operation: Promise<RequestErrorAction>): Promise<RequestErrorAction> {
     const tracked = operation.finally(() => active.delete(tracked))
@@ -242,6 +268,7 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
     payload,
     next: () => Promise<RequestErrorAction>,
   ) => {
+    reportProviderFailure(payload.agent, payload.provider, payload.failure)
     return track(recover(payload, next))
   })
 

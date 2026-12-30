@@ -6,10 +6,14 @@ import { captureLocalResult, foldLocalResult, type LocalActivation } from '../sr
 import { AssistantOutputFold, finalAssistantOutput } from '../src/assistant-output.ts'
 
 /** The fields result folding and capture read. */
-function activation(failureAt?: SessionLogOffset): LocalActivation {
+function activation(
+  failureAt?: SessionLogOffset,
+  route: { provider: string; model: string } | null = { provider: 'mock', model: 'mock' },
+): LocalActivation {
   return {
     kind: 'local', output: new AssistantOutputFold(), work: undefined,
     outputFailure: undefined, workFailure: undefined, structured: undefined, failureAt,
+    handle: { agent: { model: { current: () => route ?? undefined } } },
   } as LocalActivation
 }
 
@@ -35,14 +39,17 @@ function turn(reason: TurnEndReason): SessionEvent[] {
 }
 
 describe('local result failure diagnostic', () => {
-  it('names the code and HTTP status of the failure that ended the turn, without its message', () => {
+  it('names the route, code, HTTP status, and safe cause of the failure, without its message', () => {
     const subject = activation()
     for (const event of turn({ kind: 'error', error: { message: 'raw provider body', code: 'RATE_LIMIT', status: 429 } })) {
       foldLocalResult(subject, event)
     }
 
     expect(captureLocalResult(subject)).toEqual({
-      output: [], stopReason: 'error', diagnostic: 'Subagent failure (code: RATE_LIMIT; HTTP status: 429)',
+      output: [],
+      stopReason: 'error',
+      diagnostic: 'Subagent failure (provider: mock; model: mock; code: RATE_LIMIT; HTTP status: 429; '
+        + 'cause: provider rate limited the request; wait and retry)',
     })
   })
 
@@ -50,7 +57,50 @@ describe('local result failure diagnostic', () => {
     const subject = activation()
     for (const event of turn({ kind: 'error', error: { message: 'disk full', code: 'UNKNOWN' } })) foldLocalResult(subject, event)
 
-    expect(captureLocalResult(subject).diagnostic).toBe('Subagent failure (code: UNKNOWN)')
+    expect(captureLocalResult(subject).diagnostic).toBe(
+      'Subagent failure (provider: mock; model: mock; code: UNKNOWN; cause: unexpected failure; inspect the session log for details)',
+    )
+  })
+
+  it('names a Cloudflare 403 as an edge block and includes the parsed Ray ID without the raw body', () => {
+    const body = '<html><title>Attention Required! | Cloudflare</title>'
+      + '<p>secret prompt text inside the response</p>'
+      + '<span>Cloudflare Ray ID: <strong class="font-semibold">a7220355ca204a43</strong></span></html>'
+    const subject = activation(undefined, { provider: 'opendesign', model: 'kimi-k3.2-flash-eco' })
+    for (const event of turn({ kind: 'error', error: { message: body, code: 'AUTH', status: 403 } })) {
+      foldLocalResult(subject, event)
+    }
+
+    const diagnostic = captureLocalResult(subject).diagnostic
+    expect(diagnostic).toBe(
+      'Subagent failure (provider: opendesign; model: kimi-k3.2-flash-eco; code: AUTH; HTTP status: 403; '
+      + 'cause: provider edge blocked the request; not a credential rejection, retry later or switch route; '
+      + 'Ray ID: a7220355ca204a43)',
+    )
+    expect(diagnostic).not.toContain('secret prompt text')
+    expect(diagnostic).not.toContain('Attention Required')
+  })
+
+  it('does not call a genuine JSON 403 a Cloudflare edge block', () => {
+    const subject = activation()
+    for (const event of turn({
+      kind: 'error',
+      error: { message: '{"error":{"message":"permission denied"}}', code: 'AUTH', status: 403 },
+    })) foldLocalResult(subject, event)
+
+    expect(captureLocalResult(subject).diagnostic).toBe(
+      'Subagent failure (provider: mock; model: mock; code: AUTH; HTTP status: 403; '
+      + 'cause: access was refused; check the provider credential and any route or edge policy)',
+    )
+  })
+
+  it('omits the route fields when the agent holds no selection', () => {
+    const subject = activation(undefined, null)
+    for (const event of turn({ kind: 'error', error: { message: 'disk full', code: 'UNKNOWN' } })) foldLocalResult(subject, event)
+
+    expect(captureLocalResult(subject).diagnostic).toBe(
+      'Subagent failure (code: UNKNOWN; cause: unexpected failure; inspect the session log for details)',
+    )
   })
 
   it('says when the user stopped the turn', () => {

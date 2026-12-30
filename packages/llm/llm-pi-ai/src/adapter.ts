@@ -415,6 +415,25 @@ export class PiAiAdapter extends LlmAdapter {
     })
   }
 
+  override async checkCredentialPresence(provider: string, signal?: AbortSignal): Promise<boolean | undefined> {
+    signal?.throwIfAborted()
+    const snapshot = this.current()
+    const profile = snapshot.profiles.get(provider)
+    if (profile === undefined) return undefined
+    if (profile.apiKeyEnv !== undefined) {
+      try {
+        if (await this.config.resolveApiKey(provider, profile) !== undefined) return true
+      } catch (error) {
+        if (error instanceof LlmError && error.code === 'MISSING_CREDENTIAL') return false
+        throw error
+      }
+    }
+    if (profile.piProvider === undefined) return undefined
+    signal?.throwIfAborted()
+    const check = await snapshot.models.checkAuth(provider, signal === undefined ? undefined : { signal })
+    return check !== undefined
+  }
+
   private modelInfo(snapshot: PiAiSnapshot, provider: string, model: string): LlmResolvedModelInfo {
     const profile = this.profileOf(snapshot, provider)
     const resolvedModel = this.modelOf(snapshot, provider, model)
